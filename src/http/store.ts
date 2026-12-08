@@ -8,6 +8,8 @@ import { hashPassword, hashToken, randomToken, SecretBox, verifyPassword } from 
 export interface User {
   id: number;
   username: string;
+  /** Web UI language chosen by the user: '' (automatic), 'en' or 'fr'. */
+  lang: string;
   created_at: number;
 }
 
@@ -60,6 +62,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT NOT NULL,
+  lang TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS mail_accounts (
@@ -120,6 +123,11 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     this.db.exec(SCHEMA);
+    // Databases created before the per-user UI language existed lack the lang column.
+    const columns = (this.db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map((c) => c.name);
+    if (!columns.includes('lang')) {
+      this.db.exec("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT ''");
+    }
     if (secretKey) this.box = new SecretBox(secretKey);
   }
 
@@ -169,17 +177,22 @@ export class Store {
   }
 
   findUser(username: string): User | undefined {
-    return this.db.prepare('SELECT id, username, created_at FROM users WHERE username = ?').get(username.trim()) as
+    return this.db.prepare('SELECT id, username, lang, created_at FROM users WHERE username = ?').get(username.trim()) as
       | User
       | undefined;
   }
 
   getUser(id: number): User | undefined {
-    return this.db.prepare('SELECT id, username, created_at FROM users WHERE id = ?').get(id) as User | undefined;
+    return this.db.prepare('SELECT id, username, lang, created_at FROM users WHERE id = ?').get(id) as User | undefined;
   }
 
   listUsers(): User[] {
-    return this.db.prepare('SELECT id, username, created_at FROM users ORDER BY username').all() as unknown as User[];
+    return this.db.prepare('SELECT id, username, lang, created_at FROM users ORDER BY username').all() as unknown as User[];
+  }
+
+  /** Per-user web UI language: '' (automatic), 'en' or 'fr'. */
+  setUserLang(userId: number, lang: string): void {
+    if (this.getUser(userId)) this.db.prepare('UPDATE users SET lang = ? WHERE id = ?').run(lang, userId);
   }
 
   countUsers(): number {

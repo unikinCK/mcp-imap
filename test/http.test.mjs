@@ -448,4 +448,51 @@ describe('http server', () => {
     assert.equal(location.searchParams.get('error'), 'access_denied');
     assert.equal(location.searchParams.get('state'), 's1');
   });
+
+  test('web UI language follows MCP_IMAP_LANG and Accept-Language', async () => {
+    const { resolveLocale, translateError, translator } = await import('../dist/http/i18n.js');
+
+    // Unit level: locale resolution and error translation.
+    assert.equal(resolveLocale('auto', 'fr-CA,fr;q=0.9,en;q=0.5'), 'fr');
+    assert.equal(resolveLocale('auto', 'de-DE,de;q=0.9'), 'en');
+    assert.equal(resolveLocale('auto', undefined), 'en');
+    assert.equal(resolveLocale('fr', 'de-DE'), 'fr');
+    assert.equal(resolveLocale('en', 'fr-FR'), 'en');
+    // The user's choice (account page) wins over the server setting and the browser.
+    assert.equal(resolveLocale('auto', 'de-DE', 'fr'), 'fr');
+    assert.equal(resolveLocale('fr', 'en-US,en;q=0.9', 'en'), 'en');
+    assert.equal(resolveLocale('en', 'fr-FR', ''), 'en', 'empty user preference falls through');
+    // Accept-Language quality weights: q=0 is explicitly unacceptable, higher q wins.
+    assert.equal(resolveLocale('auto', 'fr;q=0,en;q=1'), 'en', 'q=0 language must not be picked');
+    assert.equal(resolveLocale('auto', 'fr;q=0.1,en;q=0.9'), 'en', 'higher weight wins');
+    assert.equal(resolveLocale('auto', 'de;q=0.9,fr;q=0.8,en;q=0.3'), 'fr', 'best supported language wins');
+    const t = translator('fr');
+    assert.equal(t.locale, 'fr');
+    assert.equal(t('notice.accountAdded', { name: 'default' }), 'Compte « default » ajouté.');
+    // Interpolation values are inserted literally, without replacement-pattern interpretation.
+    assert.equal(t('notice.accountAdded', { name: 'Budget $$' }), 'Compte « Budget $$ » ajouté.');
+    assert.equal(t('notice.accountAdded', { name: 'a$&b' }), 'Compte « a$&b » ajouté.');
+    assert.equal(translateError('Invalid account name.', t), 'Nom de compte invalide.');
+    assert.equal(translateError('IMAP host, username and password are required.', t), 'Serveur IMAP, identifiant et mot de passe requis.');
+    assert.equal(translateError('connection refused', t), 'connection refused', 'unknown errors pass through unchanged');
+
+    // Integration level: the default server (no MCP_IMAP_LANG) picks the browser language.
+    const enHtml = await (await fetch(`${base}/login`)).text();
+    assert.match(enHtml, /<html lang="en">/);
+    assert.match(enHtml, /Sign in to mcp-imap/);
+    const frHtml = await (await fetch(`${base}/login`, { headers: { 'accept-language': 'fr-FR,fr;q=0.9' } })).text();
+    assert.match(frHtml, /<html lang="fr">/);
+    assert.match(frHtml, /Connexion à mcp-imap/);
+
+    // Integration level: a logged-in user forces a language from the account page.
+    await browser.request('/account/lang', { method: 'POST', form: { csrf: browser.csrf(), lang: 'fr' } });
+    const accountFr = await (await browser.request('/account')).text();
+    assert.match(accountFr, /<html lang="fr">/);
+    assert.match(accountFr, /Votre serveur MCP/);
+    // ... and back to automatic.
+    await browser.request('/account/lang', { method: 'POST', form: { csrf: browser.csrf(), lang: '' } });
+    const accountEn = await (await browser.request('/account')).text();
+    assert.match(accountEn, /<html lang="en">/);
+    assert.match(accountEn, /Your MCP server/);
+  });
 });

@@ -15,6 +15,8 @@ export interface HttpConfig {
   dbPath: string;
   secretKey: string;
   allowRegistration: boolean;
+  /** Web UI language: `en`, `fr` or `auto` (per-request `Accept-Language`, default `auto`). */
+  lang: string;
   trustProxy: boolean;
   accessTokenTtl: number;
   refreshTokenTtl: number;
@@ -91,6 +93,7 @@ export function loadHttpConfig(
     dbPath: env.MCP_IMAP_DB || './data/mcp-imap.db',
     secretKey,
     allowRegistration: bool(env.MCP_IMAP_ALLOW_REGISTRATION, false, 'MCP_IMAP_ALLOW_REGISTRATION'),
+    lang: (env.MCP_IMAP_LANG || 'auto').trim().toLowerCase(),
     trustProxy: bool(env.MCP_IMAP_TRUST_PROXY, false, 'MCP_IMAP_TRUST_PROXY'),
     accessTokenTtl: int(env.MCP_IMAP_ACCESS_TOKEN_TTL, 3600, 'MCP_IMAP_ACCESS_TOKEN_TTL'),
     refreshTokenTtl: int(env.MCP_IMAP_REFRESH_TOKEN_TTL, 30 * 24 * 3600, 'MCP_IMAP_REFRESH_TOKEN_TTL'),

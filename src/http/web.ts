@@ -4,6 +4,7 @@ import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import { ACCESS_LEVELS, type AccessLevel } from '../config.js';
 import type { HttpConfig } from './config.js';
+import { resolveLocale, translateError, translator, type Translator } from './i18n.js';
 import { randomToken, safeEqual } from './crypto.js';
 import { grantableScopes, normalizeScopes } from './oauth.js';
 import type { MailAccountSettings, Store, User } from './store.js';
@@ -100,7 +101,7 @@ function settingsFromForm(body: Record<string, unknown>, previous?: MailAccountS
   return { name, settings: { imap, smtp, access } };
 }
 
-async function testAccount(settings: MailAccountSettings): Promise<string> {
+async function testAccount(settings: MailAccountSettings, t: Translator): Promise<string> {
   const { imap } = settings;
   const client = new ImapFlow({
     host: imap.host,
@@ -116,7 +117,7 @@ async function testAccount(settings: MailAccountSettings): Promise<string> {
   await client.connect();
   const boxes = await client.list();
   await client.logout();
-  let result = `IMAP login successful (${boxes.length} mailboxes).`;
+  let result = t('test.imapOk', { count: boxes.length });
   if (settings.smtp) {
     const smtp = settings.smtp;
     const transport = nodemailer.createTransport({
@@ -129,7 +130,7 @@ async function testAccount(settings: MailAccountSettings): Promise<string> {
     });
     try {
       await transport.verify();
-      result += ' SMTP login successful.';
+      result += ' ' + t('test.smtpOk');
     } finally {
       transport.close();
     }
@@ -182,6 +183,10 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
 
   const render = (res: Response, html: string, status = 200) => res.status(status).type('html').send(html);
 
+  /** UI language of a request: the user's choice from the account page, then `MCP_IMAP_LANG`, then `Accept-Language`. */
+  const tOf = (req: Request, user = currentUser(req)): Translator =>
+    translator(resolveLocale(config.lang, req.headers['accept-language'], user?.lang));
+
   /** Where the user signs in: server host and, during an OAuth flow, the requesting application. */
   const signInContext = (next: string) => {
     let clientName: string | undefined;
@@ -192,8 +197,20 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
     return { host: config.publicUrl.host, clientName };
   };
 
-  const forbidden = (req: Request, res: Response) =>
-    render(res, messagePage({ title: 'Error', csrf: csrfToken(req, res), heading: 'Request rejected', text: 'Invalid or missing form token. Please go back, reload the page and try again.' }), 403);
+  const forbidden = (req: Request, res: Response) => {
+    const t = tOf(req);
+    return render(
+      res,
+      messagePage({
+        title: t('msg.error'),
+        t,
+        csrf: csrfToken(req, res),
+        heading: t('msg.rejected'),
+        text: t('msg.invalidCsrf'),
+      }),
+      403,
+    );
+  };
 
   /** Route wrapper that requires a logged-in user (and a valid CSRF token for POST). */
   const authed =
@@ -204,7 +221,19 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
       try {
         await fn(req, res, user);
       } catch (err) {
-        render(res, messagePage({ title: 'Error', user, csrf: csrfToken(req, res), heading: 'Something went wrong', text: (err as Error).message }), 400);
+        const t = tOf(req);
+        render(
+          res,
+          messagePage({
+            title: t('msg.error'),
+            t,
+            user,
+            csrf: csrfToken(req, res),
+            heading: t('msg.wentWrong'),
+            text: translateError((err as Error).message, t),
+          }),
+          400,
+        );
       }
     };
 
@@ -221,18 +250,20 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
   router.get('/login', (req, res) => {
     const next = safeNext(req.query.next);
     if (currentUser(req)) return res.redirect(303, next);
-    render(res, loginPage({ title: 'Sign in', csrf: csrfToken(req, res), next, allowRegistration: config.allowRegistration, ...signInContext(next) }));
+    const t = tOf(req);
+    render(res, loginPage({ title: t('login.title'), t, csrf: csrfToken(req, res), next, allowRegistration: config.allowRegistration, ...signInContext(next) }));
   });
 
   router.post('/login', loginLimiter, async (req, res) => {
     const next = safeNext(req.body?.next);
     if (!checkCsrf(req)) return forbidden(req, res);
+    const t = tOf(req);
     const username = str(req.body?.username);
     const user = await store.authenticate(username, typeof req.body?.password === 'string' ? req.body.password : '');
     if (!user) {
       return render(
         res,
-        loginPage({ title: 'Sign in', csrf: csrfToken(req, res), next, username, allowRegistration: config.allowRegistration, error: 'Invalid username or password.', ...signInContext(next) }),
+        loginPage({ title: t('login.title'), t, csrf: csrfToken(req, res), next, username, allowRegistration: config.allowRegistration, error: t('login.invalid'), ...signInContext(next) }),
         401,
       );
     }
@@ -253,13 +284,15 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
   router.get('/register', (req, res) => {
     if (!config.allowRegistration) return res.redirect(303, '/login');
     const next = safeNext(req.query.next);
-    render(res, registerPage({ title: 'Create account', csrf: csrfToken(req, res), next, ...signInContext(next) }));
+    const t = tOf(req);
+    render(res, registerPage({ title: t('register.title'), t, csrf: csrfToken(req, res), next, ...signInContext(next) }));
   });
 
   router.post('/register', loginLimiter, async (req, res) => {
     if (!config.allowRegistration) return res.redirect(303, '/login');
     if (!checkCsrf(req)) return forbidden(req, res);
     const next = safeNext(req.body?.next);
+    const t = tOf(req);
     const username = str(req.body?.username);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     try {
@@ -268,7 +301,7 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
       setCookie(res, SESSION_COOKIE, store.createSession(user.id, SESSION_TTL), SESSION_TTL);
       res.redirect(303, next);
     } catch (err) {
-      render(res, registerPage({ title: 'Create account', csrf: csrfToken(req, res), next, username, error: (err as Error).message, ...signInContext(next) }), 400);
+      render(res, registerPage({ title: t('register.title'), t, csrf: csrfToken(req, res), next, username, error: translateError((err as Error).message, t), ...signInContext(next) }), 400);
     }
   });
 
@@ -277,8 +310,13 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
   router.get('/oauth/consent', (req, res) => {
     const requestId = str(req.query.request);
     const request = store.getAuthRequest(requestId);
+    const t = tOf(req);
     if (!request) {
-      return render(res, messagePage({ title: 'Expired', csrf: csrfToken(req, res), heading: 'Authorization request expired', text: 'Please start the connection from your MCP client again.' }), 400);
+      return render(
+        res,
+        messagePage({ title: t('consent.expiredTitle'), t, csrf: csrfToken(req, res), heading: t('consent.expiredTitle'), text: t('consent.expiredText') }),
+        400,
+      );
     }
     const user = currentUser(req);
     if (!user) return res.redirect(303, `/login?next=${encodeURIComponent(req.originalUrl)}`);
@@ -286,7 +324,8 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
     render(
       res,
       consentPage({
-        title: 'Authorize',
+        title: t('consent.title'),
+        t,
         user,
         csrf: csrfToken(req, res),
         requestId,
@@ -304,8 +343,7 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
     authed((req, res, user) => {
       const requestId = str(req.body?.request);
       const request = store.getAuthRequest(requestId);
-      if (!request) throw new Error('Authorization request expired. Please start again from your MCP client.');
-      store.deleteAuthRequest(requestId);
+      if (!request) throw new Error('Authorization request expired. Please start again from your MCP client.');      store.deleteAuthRequest(requestId);
 
       const target = new URL(request.redirectUri);
       if (request.state !== undefined) target.searchParams.set('state', request.state);
@@ -325,11 +363,13 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
 
   // ---- account management ---------------------------------------------------------------------
 
-  const showAccount = (req: Request, res: Response, user: User, extra: { error?: string; notice?: string } = {}, status = 200) =>
-    render(
+  const showAccount = (req: Request, res: Response, user: User, extra: { error?: string; notice?: string } = {}, status = 200) => {
+    const t = tOf(req);
+    return render(
       res,
       accountPage({
-        title: 'Account',
+        title: t('account.title'),
+        t,
         user,
         csrf: csrfToken(req, res),
         accounts: store.listMailAccounts(user.id),
@@ -340,6 +380,7 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
       }),
       status,
     );
+  };
 
   router.get(
     '/account',
@@ -352,13 +393,14 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
   router.post(
     '/account/mail',
     authed((req, res, user) => {
+      const t = tOf(req);
       try {
         const { name, settings } = settingsFromForm(req.body ?? {});
         store.saveMailAccount(user.id, undefined, name, settings);
         onUserChanged(user.id);
-        res.redirect(303, `/account?notice=${encodeURIComponent(`Account "${name}" added.`)}`);
+        res.redirect(303, `/account?notice=${encodeURIComponent(t('notice.accountAdded', { name }))}`);
       } catch (err) {
-        showAccount(req, res, user, { error: (err as Error).message }, 400);
+        showAccount(req, res, user, { error: translateError((err as Error).message, t) }, 400);
       }
     }),
   );
@@ -368,7 +410,8 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
     authed((req, res, user) => {
       const account = store.getMailAccount(user.id, Number(req.params.id));
       if (!account) return res.redirect(303, '/account');
-      render(res, editAccountPage({ title: 'Edit account', user, csrf: csrfToken(req, res), account }));
+      const t = tOf(req);
+      render(res, editAccountPage({ title: t('edit.titlePage'), t, user, csrf: csrfToken(req, res), account }));
     }),
   );
 
@@ -377,13 +420,18 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
     authed((req, res, user) => {
       const account = store.getMailAccount(user.id, Number(req.params.id));
       if (!account) return res.redirect(303, '/account');
+      const t = tOf(req);
       try {
         const { name, settings } = settingsFromForm(req.body ?? {}, account.settings);
         store.saveMailAccount(user.id, account.id, name, settings);
         onUserChanged(user.id);
-        res.redirect(303, `/account?notice=${encodeURIComponent(`Account "${name}" saved.`)}`);
+        res.redirect(303, `/account?notice=${encodeURIComponent(t('notice.accountSaved', { name }))}`);
       } catch (err) {
-        render(res, editAccountPage({ title: 'Edit account', user, csrf: csrfToken(req, res), account, error: (err as Error).message }), 400);
+        render(
+          res,
+          editAccountPage({ title: t('edit.titlePage'), t, user, csrf: csrfToken(req, res), account, error: translateError((err as Error).message, t) }),
+          400,
+        );
       }
     }),
   );
@@ -393,21 +441,22 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
     authed((req, res, user) => {
       store.deleteMailAccount(user.id, Number(req.params.id));
       onUserChanged(user.id);
-      res.redirect(303, `/account?notice=${encodeURIComponent('Account deleted.')}`);
+      res.redirect(303, `/account?notice=${encodeURIComponent(tOf(req)('notice.accountDeleted'))}`);
     }),
   );
 
   router.post(
     '/account/mail/:id/test',
     authed(async (req, res, user) => {
+      const t = tOf(req);
       const account = store.getMailAccount(user.id, Number(req.params.id));
       if (!account) return res.redirect(303, '/account');
       try {
-        const result = await testAccount(account.settings);
+        const result = await testAccount(account.settings, t);
         showAccount(req, res, user, { notice: `${account.name}: ${result}` });
       } catch (err) {
         const e = err as { message?: string; responseText?: string };
-        showAccount(req, res, user, { error: `${account.name}: connection failed – ${e.responseText || e.message}` }, 400);
+        showAccount(req, res, user, { error: `${account.name}: ${t('test.failed', { reason: e.responseText || e.message || '' })}` }, 400);
       }
     }),
   );
@@ -417,24 +466,35 @@ export function webRouter({ store, config, onUserChanged }: WebOptions): Router 
     authed((req, res, user) => {
       store.deleteGrant(user.id, Number(req.params.id));
       onUserChanged(user.id);
-      res.redirect(303, `/account?notice=${encodeURIComponent('Access revoked.')}`);
+      res.redirect(303, `/account?notice=${encodeURIComponent(tOf(req)('notice.revoked'))}`);
+    }),
+  );
+
+  router.post(
+    '/account/lang',
+    authed((req, res, user) => {
+      const lang = ['', 'en', 'fr'].includes(String(req.body?.lang)) ? String(req.body?.lang) : '';
+      store.setUserLang(user.id, lang);
+      const t = translator(resolveLocale(config.lang, req.headers['accept-language'], lang));
+      res.redirect(303, `/account?notice=${encodeURIComponent(t('notice.langSaved'))}`);
     }),
   );
 
   router.post(
     '/account/password',
     authed(async (req, res, user) => {
+      const t = tOf(req);
       const current = typeof req.body?.current === 'string' ? req.body.current : '';
       if (!(await store.authenticate(user.username, current))) {
-        return showAccount(req, res, user, { error: 'Current password is wrong.' }, 400);
+        return showAccount(req, res, user, { error: t('password.wrongCurrent') }, 400);
       }
       try {
         await store.setPassword(user.id, typeof req.body?.password === 'string' ? req.body.password : '');
       } catch (err) {
-        return showAccount(req, res, user, { error: (err as Error).message }, 400);
+        return showAccount(req, res, user, { error: translateError((err as Error).message, t) }, 400);
       }
       store.deleteSessionsOfUser(user.id, parseCookies(req)[SESSION_COOKIE]);
-      res.redirect(303, `/account?notice=${encodeURIComponent('Password changed. Other sessions were signed out.')}`);
+      res.redirect(303, `/account?notice=${encodeURIComponent(t('password.changed'))}`);
     }),
   );
 

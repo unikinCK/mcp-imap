@@ -178,7 +178,7 @@ A common setup is to register the server twice — once read-only for everyday u
 
 - `POST /mcp` – the MCP endpoint (Streamable HTTP, stateless), protected by OAuth bearer tokens
 - an OAuth 2.1 authorization server: metadata (`/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource/mcp`), dynamic client registration (`/register`), `/authorize` with PKCE (S256), `/token` with refresh token rotation, `/revoke`
-- a web UI: login, consent screen, management of mail accounts, connected applications and password
+- a web UI: login, consent screen, management of mail accounts, connected applications, password and UI language (English and French; each user picks a language in the account page, `MCP_IMAP_LANG` sets the default). Other languages can be added as dictionaries in [`src/http/i18n.ts`](src/http/i18n.ts)
 
 ```
 MCP client ──(1) POST /mcp → 401 + resource metadata
@@ -260,6 +260,7 @@ then run `/mcp` in Claude Code to authenticate.
 | `MCP_IMAP_TLS_CERT` / `MCP_IMAP_TLS_KEY` | – | PEM files to serve HTTPS directly |
 | `MCP_IMAP_DB` | `./data/mcp-imap.db` | SQLite database |
 | `MCP_IMAP_ALLOW_REGISTRATION` | `false` | Allow self-registration on `/register` |
+| `MCP_IMAP_LANG` | `auto` | Default language of the web UI (login, consent, account pages): `en`, `fr` or `auto` – with `auto` each request follows the browser's `Accept-Language`, falling back to English. Every user can also pick a language in the account page, overriding this |
 | `MCP_IMAP_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` from one reverse proxy |
 | `MCP_IMAP_ACCESS_TOKEN_TTL` | `3600` | Access token lifetime in seconds |
 | `MCP_IMAP_REFRESH_TOKEN_TTL` | `2592000` | Refresh token lifetime in seconds (30 days) |
