@@ -52,8 +52,20 @@ export async function userCommand(args: string[], env: NodeJS.ProcessEnv = proce
     switch (action) {
       case 'add': {
         if (!username) throw new ConfigError('Usage: mcp-imap user add <username>');
-        const user = await store.createUser(username, await newPassword());
-        process.stderr.write(`User "${user.username}" created.\n`);
+        // The first user ever created becomes the administrator of the web UI.
+        const role = store.countUsers() === 0 ? 'admin' : 'user';
+        const user = await store.createUser(username, await newPassword(), role);
+        process.stderr.write(`User "${user.username}" created (${role}).\n`);
+        break;
+      }
+      case 'role': {
+        const [, newRole] = args.slice(1);
+        const user = username ? store.findUser(username) : undefined;
+        if (!user || (newRole !== 'admin' && newRole !== 'user')) {
+          throw new ConfigError('Usage: mcp-imap user role <username> <admin|user>');
+        }
+        store.setUserRole(user.id, newRole);
+        process.stderr.write(`Role of "${user.username}" set to ${newRole}.\n`);
         break;
       }
       case 'passwd': {
@@ -73,11 +85,11 @@ export async function userCommand(args: string[], env: NodeJS.ProcessEnv = proce
       }
       case 'list':
         for (const user of store.listUsers()) {
-          process.stdout.write(`${user.username}\t${new Date(user.created_at * 1000).toISOString()}\n`);
+          process.stdout.write(`${user.username}\t${user.role}\t${new Date(user.created_at * 1000).toISOString()}\n`);
         }
         break;
       default:
-        throw new ConfigError('Usage: mcp-imap user <add|passwd|delete|list> [username]');
+        throw new ConfigError('Usage: mcp-imap user <add|role|passwd|delete|list> [username] [role]');
     }
   } catch (err) {
     if (err instanceof ConfigError) throw err;

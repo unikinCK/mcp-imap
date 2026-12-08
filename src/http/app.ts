@@ -167,8 +167,10 @@ export async function startHttpServer(config: HttpConfig): Promise<{ server: Ser
     `[mcp-imap] listening on ${scheme}://${config.host}:${config.port} (public URL ${config.publicUrl.href}, ${config.mode} mode)\n` +
       `[mcp-imap] MCP endpoint: ${new URL('/mcp', config.publicUrl).href}\n`,
   );
-  if (httpApp.store.countUsers() === 0 && !config.allowRegistration) {
-    process.stderr.write('[mcp-imap] No users yet. Create one with: mcp-imap user add <username>\n');
+  if (httpApp.store.countUsers() === 0) {
+    process.stderr.write(
+      `[mcp-imap] No users yet. Open ${new URL('/setup', config.publicUrl).href} to create the administrator account.\n`,
+    );
   }
   return {
     server,

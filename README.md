@@ -179,6 +179,8 @@ A common setup is to register the server twice — once read-only for everyday u
 - `POST /mcp` – the MCP endpoint (Streamable HTTP, stateless), protected by OAuth bearer tokens
 - an OAuth 2.1 authorization server: metadata (`/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource/mcp`), dynamic client registration (`/register`), `/authorize` with PKCE (S256), `/token` with refresh token rotation, `/revoke`
 - a web UI: login, consent screen, management of mail accounts, connected applications and password
+- a first-run setup page (`/setup`): as long as the database has no user, the first visit offers to create the **administrator** account
+- an admin area (`/admin`) for administrators: open and close self-registration, create users, reset passwords, promote or demote other administrators
 
 ```
 MCP client ──(1) POST /mcp → 401 + resource metadata
@@ -207,11 +209,10 @@ In addition, every **mail account** has its own permission level in the web UI (
 ```bash
 npm install
 export MCP_IMAP_SECRET_KEY="$(openssl rand -base64 32)"   # keep this value! it encrypts stored mail passwords
-node dist/index.js user add alice                         # prompts for a password
 node dist/index.js serve --read-write                     # http://localhost:3000
 ```
 
-Open http://localhost:3000, sign in, add a mail account and click **Test**. Then connect a client to `http://localhost:3000/mcp`, for example with the MCP Inspector (`npx @modelcontextprotocol/inspector`).
+Open http://localhost:3000: the setup page asks you to create the administrator account. Sign in, add a mail account and click **Test**. Then connect a client to `http://localhost:3000/mcp`, for example with the MCP Inspector (`npx @modelcontextprotocol/inspector`).
 
 ### Production with HTTPS
 
@@ -225,6 +226,8 @@ cp .env.example .env        # set MCP_DOMAIN, MCP_IMAP_SECRET_KEY, MCP_IMAP_MODE
 docker compose up -d
 docker compose exec mcp-imap node dist/index.js user add alice
 ```
+
+Alternatively, skip the CLI: open `https://<your domain>/` and the setup page lets you create the administrator account.
 
 **b) Native TLS** with your own certificate:
 
@@ -259,7 +262,7 @@ then run `/mcp` in Claude Code to authenticate.
 | `MCP_IMAP_HTTP_PORT` | `3000` | Port |
 | `MCP_IMAP_TLS_CERT` / `MCP_IMAP_TLS_KEY` | – | PEM files to serve HTTPS directly |
 | `MCP_IMAP_DB` | `./data/mcp-imap.db` | SQLite database |
-| `MCP_IMAP_ALLOW_REGISTRATION` | `false` | Allow self-registration on `/register` |
+| `MCP_IMAP_ALLOW_REGISTRATION` | `false` | Initial value of self-registration on `/signup`; administrators can open and close it any time in the web UI (`/admin`) |
 | `MCP_IMAP_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` from one reverse proxy |
 | `MCP_IMAP_ACCESS_TOKEN_TTL` | `3600` | Access token lifetime in seconds |
 | `MCP_IMAP_REFRESH_TOKEN_TTL` | `2592000` | Refresh token lifetime in seconds (30 days) |
@@ -269,8 +272,13 @@ then run `/mcp` in Claude Code to authenticate.
 
 ### User management
 
+Users are managed in the web UI under **Administration** (visible to administrators only): open and close self-registration, create users, reset their passwords, promote or demote administrators. The last administrator cannot be deleted or demoted. On a fresh database, the first account created – via the setup page, self-registration or `user add` – becomes the administrator, atomically.
+
+The CLI works without a running server (useful for scripts and recovery):
+
 ```bash
 mcp-imap user add <username>       # password is prompted (or read from stdin when piped)
+mcp-imap user role <username> <admin|user>
 mcp-imap user passwd <username>
 mcp-imap user delete <username>    # also deletes mail accounts and revokes all tokens
 mcp-imap user list

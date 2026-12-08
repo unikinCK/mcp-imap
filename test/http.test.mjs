@@ -12,6 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import nodemailer from 'nodemailer';
 import { verifyDownloadToken } from '../dist/http/download.js';
+import { Store } from '../dist/http/store.js';
 import { makePdf } from './fixtures.mjs';
 
 const imapHost = process.env.IMAP_TEST_HOST;
@@ -35,6 +36,10 @@ const PASSWORD = 'correct horse battery';
 /** Minimal browser: cookie jar + manual redirects. */
 class Browser {
   cookies = new Map();
+  base;
+  constructor(baseUrl = base) {
+    this.base = baseUrl;
+  }
   async request(path, { method = 'GET', form } = {}) {
     const headers = { cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ') };
     let body;
@@ -42,7 +47,7 @@ class Browser {
       headers['content-type'] = 'application/x-www-form-urlencoded';
       body = new URLSearchParams(form).toString();
     }
-    const res = await fetch(new URL(path, base), { method, headers, body, redirect: 'manual' });
+    const res = await fetch(new URL(path, this.base), { method, headers, body, redirect: 'manual' });
     for (const c of res.headers.getSetCookie()) {
       const [pair] = c.split(';');
       const idx = pair.indexOf('=');
@@ -447,5 +452,117 @@ describe('http server', () => {
     const location = new URL(res.headers.get('location'));
     assert.equal(location.searchParams.get('error'), 'access_denied');
     assert.equal(location.searchParams.get('state'), 's1');
+  });
+});
+
+describe('http server first-run setup and administration', () => {
+  const port = 39500 + Math.floor(Math.random() * 400);
+  const base2 = `http://localhost:${port}`;
+  const dataDir = mkdtempSync(join(tmpdir(), 'mcp-imap-setup-'));
+  const env2 = { ...env, MCP_IMAP_DB: join(dataDir, 'test.db'), MCP_IMAP_PUBLIC_URL: base2, MCP_IMAP_HTTP_PORT: String(port) };
+  const browser = new Browser(base2);
+  let proc;
+
+  test('store: the first user ever created becomes the administrator, later ones do not', async () => {
+    const store = new Store(':memory:');
+    assert.equal((await store.createUser('first', 'longenoughpassword')).role, 'admin');
+    assert.equal((await store.createUser('second', 'longenoughpassword')).role, 'user');
+    store.close();
+  });
+
+  before(async () => {
+    proc = spawn(process.execPath, [serverPath, 'serve', '--read-write'], { env: env2, stdio: ['ignore', 'ignore', 'pipe'] });
+    let log = '';
+    proc.stderr.on('data', (d) => (log += d));
+    for (let i = 0; i < 50; i++) {
+      try {
+        if ((await fetch(`${base2}/healthz`)).ok) return;
+      } catch {
+        // not up yet
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`server did not start: ${log}`);
+  });
+  after(() => proc?.kill());
+
+  test('fresh server redirects to the setup page and the first account becomes the administrator', async () => {
+    let res = await browser.request('/');
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), '/setup');
+    res = await browser.request('/setup');
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /Create the administrator account/);
+
+    res = await browser.request('/setup', {
+      method: 'POST',
+      form: { csrf: browser.csrf(), next: '/account', username: 'root', password: PASSWORD, password2: PASSWORD },
+    });
+    assert.equal(res.status, 303);
+    assert.match(res.headers.get('location'), /^\/account\?notice=/);
+
+    // Once a user exists the setup page is closed and the login page shows again.
+    res = await browser.request('/setup');
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/login');
+
+    const list = execFileSync(process.execPath, [serverPath, 'user', 'list'], { env: env2 }).toString();
+    assert.match(list, /^root\tadmin\t/);
+  });
+
+  test('admin area: create a user, protect the last admin, open and close self-registration', async () => {
+    // Create a second user from the admin area.
+    let res = await browser.request('/admin/users', {
+      method: 'POST',
+      form: { csrf: browser.csrf(), username: 'bob', password: PASSWORD },
+    });
+    assert.equal(res.status, 303);
+    const list = execFileSync(process.execPath, [serverPath, 'user', 'list'], { env: env2 }).toString();
+    assert.match(list, /^bob\tuser\t/m);
+
+    // The admin page lists both users; find root's id in the role form of the own row.
+    const page = await (await browser.request('/admin')).text();
+    const id = page.match(/\/admin\/users\/(\d+)\/role" class="inline"><input type="hidden" name="csrf"[^>]*><input type="hidden" name="role" value="user"/)?.[1];
+    assert.ok(id, 'own role form not found on the admin page');
+
+    // The last administrator cannot be demoted or deleted, and not by themselves.
+    res = await browser.request(`/admin/users/${id}/role`, { method: 'POST', form: { csrf: browser.csrf(), role: 'user' } });
+    assert.equal(res.status, 400);
+    res = await browser.request(`/admin/users/${id}/delete`, { method: 'POST', form: { csrf: browser.csrf() } });
+    assert.equal(res.status, 400);
+
+    // Self-registration is closed by default, can be opened and closed by the admin.
+    res = await browser.request('/signup');
+    assert.equal(res.status, 303);
+    res = await browser.request('/admin/registration', { method: 'POST', form: { csrf: browser.csrf(), enabled: '1' } });
+    assert.equal(res.status, 303);
+    res = await browser.request('/signup');
+    assert.equal(res.status, 200);
+    // The signup form must submit to the renamed endpoint, not the OAuth /register.
+    assert.match(await res.text(), /action="\/signup"/);
+    // A visitor can register through the form while registration is open.
+    // A separate browser: signing up replaces the session cookie with the new user's.
+    const visitor = new Browser(base2);
+    await visitor.request('/signup');
+    res = await visitor.request('/signup', {
+      method: 'POST',
+      form: { csrf: visitor.csrf(), next: '/account', username: 'carol', password: PASSWORD, password2: PASSWORD },
+    });
+    assert.equal(res.status, 303);
+    const list2 = execFileSync(process.execPath, [serverPath, 'user', 'list'], { env: env2 }).toString();
+    assert.match(list2, /^carol\tuser\t/m);
+    res = await browser.request('/admin/registration', { method: 'POST', form: { csrf: browser.csrf(), enabled: '0' } });
+    assert.equal(res.status, 303);
+    res = await browser.request('/signup');
+    assert.equal(res.status, 303);
+  });
+
+  test('non-admins get 403 on the admin area', async () => {
+    const bob = new Browser(base2);
+    await bob.request('/login');
+    const res = await bob.request('/login', { method: 'POST', form: { csrf: bob.csrf(), username: 'bob', password: PASSWORD } });
+    assert.equal(res.status, 303);
+    const admin = await bob.request('/admin');
+    assert.equal(admin.status, 403);
   });
 });

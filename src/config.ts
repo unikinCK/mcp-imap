@@ -110,7 +110,10 @@ const HELP = `mcp-imap - MCP server for IMAP mailboxes
 Usage:
   mcp-imap [options]                 Run as local stdio server (single user, accounts from env/config)
   mcp-imap serve [options]           Run as Streamable HTTP server with OAuth login and user backend
-  mcp-imap user add <username>       Create a user for the HTTP server (password is prompted)
+  mcp-imap user add <username>       Create a user for the HTTP server (password is prompted;
+                                     the first user becomes the administrator)
+  mcp-imap user role <username> <admin|user>
+                                     Change a user's role
   mcp-imap user passwd <username>    Change a user's password
   mcp-imap user delete <username>    Delete a user and all stored data
   mcp-imap user list                 List users
@@ -147,7 +150,8 @@ Environment (attachment text extraction):
 Environment (HTTP server, "serve"):
   MCP_IMAP_PUBLIC_URL (https://... as seen by clients), MCP_IMAP_SECRET_KEY (required),
   MCP_IMAP_HTTP_HOST (127.0.0.1), MCP_IMAP_HTTP_PORT (3000), MCP_IMAP_TLS_CERT, MCP_IMAP_TLS_KEY,
-  MCP_IMAP_DB (./data/mcp-imap.db), MCP_IMAP_ALLOW_REGISTRATION (false), MCP_IMAP_TRUST_PROXY (false),
+  MCP_IMAP_DB (./data/mcp-imap.db), MCP_IMAP_ALLOW_REGISTRATION (false; initial value, admins
+                                      can open and close self-registration in the web UI), MCP_IMAP_TRUST_PROXY (false),
   MCP_IMAP_ACCESS_TOKEN_TTL (3600), MCP_IMAP_REFRESH_TOKEN_TTL (2592000),
   MCP_IMAP_DOWNLOAD_LINKS (true), MCP_IMAP_DOWNLOAD_TTL (600 seconds)
 `;

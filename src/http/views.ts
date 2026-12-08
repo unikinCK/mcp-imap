@@ -24,7 +24,7 @@ main { max-width:760px; margin:24px auto; padding:0 16px; }
 .narrow { max-width:420px; margin-left:auto; margin-right:auto; }
 h1 { font-size:1.4rem; margin:0 0 12px; } h2 { font-size:1.1rem; margin:0 0 12px; }
 label { display:block; margin:10px 0 4px; font-weight:500; }
-input[type=text], input[type=password], input[type=number], input[type=email] { width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--text); font:inherit; }
+input[type=text], input[type=password], input[type=number], input[type=email], select { width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--text); font:inherit; }
 .check { display:flex; gap:8px; align-items:flex-start; margin:8px 0; font-weight:normal; }
 .check input { margin-top:4px; }
 .grid { display:grid; grid-template-columns:1fr 120px; gap:0 12px; }
@@ -53,8 +53,9 @@ interface PageOptions {
 
 export function page(opts: PageOptions, body: string): string {
   const nav = opts.user
-    ? `<div><span class="muted">${esc(opts.user.username)}</span>
-       <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="${esc(opts.csrf)}">
+    ? `<div><span class="muted">${esc(opts.user.username)}</span>${
+        opts.user.role === 'admin' ? ` <a class="button secondary" href="/admin">Administration</a>` : ''
+      } <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="${esc(opts.csrf)}">
        <button class="secondary" type="submit">Log out</button></form></div>`
     : '';
   return `<!doctype html>
@@ -85,7 +86,7 @@ export function loginPage(
 <div class="actions"><button type="submit">Sign in</button></div></form>
 ${
   opts.allowRegistration
-    ? `<p class="muted">No account yet? <a href="/register?next=${encodeURIComponent(opts.next)}">Create one</a>.</p>`
+    ? `<p class="muted">No account yet? <a href="/signup?next=${encodeURIComponent(opts.next)}">Create one</a>.</p>`
     : ''
 }</div>`,
   );
@@ -95,13 +96,86 @@ export function registerPage(opts: PageOptions & { next: string; username?: stri
   return page(
     opts,
     `<div class="card narrow"><h1>Create an mcp-imap account</h1>${signInContext(opts.host, opts.clientName)}
-<form method="post" action="/register">
+<form method="post" action="/signup">
 <input type="hidden" name="csrf" value="${esc(opts.csrf)}"><input type="hidden" name="next" value="${esc(opts.next)}">
 <label for="username">Username</label><input id="username" type="text" name="username" autocomplete="username" required value="${esc(opts.username)}">
 <label for="password">Password (min. 10 characters)</label><input id="password" type="password" name="password" autocomplete="new-password" minlength="10" required>
 <label for="password2">Repeat password</label><input id="password2" type="password" name="password2" autocomplete="new-password" minlength="10" required>
 <div class="actions"><button type="submit">Create account</button></div></form>
 <p class="muted">Already registered? <a href="/login?next=${encodeURIComponent(opts.next)}">Sign in</a>.</p></div>`,
+  );
+}
+
+/** First-run page: shown while the database has no user. */
+export function setupPage(opts: PageOptions & { next: string; username?: string; host: string; clientName?: string }): string {
+  return page(
+    opts,
+    `<div class="card narrow"><h1>Create the administrator account</h1>${signInContext(opts.host, opts.clientName)}
+<p class="muted">No user exists yet. The first account created becomes the administrator: it can manage users and whether self-registration is open.</p>
+<form method="post" action="/setup">
+<input type="hidden" name="csrf" value="${esc(opts.csrf)}"><input type="hidden" name="next" value="${esc(opts.next)}">
+<label for="username">Username</label><input id="username" type="text" name="username" autocomplete="username" required autofocus value="${esc(opts.username)}">
+<label for="password">Password (min. 10 characters)</label><input id="password" type="password" name="password" autocomplete="new-password" minlength="10" required>
+<label for="password2">Repeat password</label><input id="password2" type="password" name="password2" autocomplete="new-password" minlength="10" required>
+<div class="actions"><button type="submit">Create administrator</button></div></form></div>`,
+  );
+}
+
+export interface AdminUserRow {
+  id: number;
+  username: string;
+  role: 'admin' | 'user';
+  created_at: number;
+  accounts: number;
+}
+
+export function adminPage(opts: PageOptions & { users: AdminUserRow[]; allowRegistration: boolean }): string {
+  const csrf = esc(opts.csrf);
+  const currentUserId = opts.user?.id;
+  const date = (ts: number) => esc(new Date(ts * 1000).toISOString().slice(0, 10));
+
+  const rows = opts.users
+    .map((u) => {
+      const self = u.id === currentUserId;
+      const roleForm =
+        u.role === 'admin'
+          ? `<form method="post" action="/admin/users/${u.id}/role" class="inline"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="role" value="user"><button class="secondary" type="submit">Make regular user</button></form>`
+          : `<form method="post" action="/admin/users/${u.id}/role" class="inline"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="role" value="admin"><button class="secondary" type="submit">Make administrator</button></form>`;
+      const deleteForm = self
+        ? ''
+        : `<form method="post" action="/admin/users/${u.id}/delete" class="inline"><input type="hidden" name="csrf" value="${csrf}"><button class="danger" type="submit">Delete</button></form>`;
+      return `<tr><td><strong>${esc(u.username)}</strong>${self ? ' (you)' : ''}<br><span class="muted">${u.role === 'admin' ? 'Administrator' : 'User'}</span></td>
+<td>${u.accounts}</td><td><span class="muted">${date(u.created_at)}</span></td>
+<td class="row-actions">${roleForm} ${deleteForm}</td></tr>`;
+    })
+    .join('');
+
+  const resetOptions = opts.users
+    .filter((u) => u.id !== currentUserId)
+    .map((u) => `<option value="${u.id}">${esc(u.username)}</option>`)
+    .join('');
+
+  return page(
+    opts,
+    `<div class="card"><h1>Administration</h1>
+<h2>Self-registration</h2>
+<p>Current state: <strong>${opts.allowRegistration ? 'open' : 'closed'}</strong>.</p>
+<p class="muted">When open, anyone can create their own account from the login page.</p>
+<form method="post" action="/admin/registration"><input type="hidden" name="csrf" value="${csrf}">
+<div class="actions"><button class="${opts.allowRegistration ? 'danger' : ''}" type="submit" name="enabled" value="${opts.allowRegistration ? '0' : '1'}">${opts.allowRegistration ? 'Close self-registration' : 'Open self-registration'}</button></div></form></div>
+<div class="card"><h2>Users</h2>
+<table><tr><th>User / role</th><th>Mail accounts</th><th>Created</th><th></th></tr>${rows}</table>
+<h2>Add a user</h2>
+<form method="post" action="/admin/users"><input type="hidden" name="csrf" value="${csrf}">
+<label>Username</label><input type="text" name="username" autocomplete="off" required>
+<label>Password (min. 10 characters)</label><input type="password" name="password" autocomplete="new-password" minlength="10" required>
+<div class="actions"><button type="submit">Add user</button></div></form></div>
+<div class="card"><h2>Reset a user’s password</h2>
+<form method="post" action="/admin/password"><input type="hidden" name="csrf" value="${csrf}">
+<label>User</label><select name="user_id" required>${resetOptions}</select>
+<label>Password (min. 10 characters)</label><input type="password" name="password" autocomplete="new-password" minlength="10" required>
+<p class="muted">The user’s other sessions are signed out.</p>
+<div class="actions"><button type="submit">Set password</button></div></form></div>`,
   );
 }
 
