@@ -320,7 +320,7 @@ The commands use `MCP_IMAP_DB`; they do not need the secret key.
 | `save_note` / `delete_note` | Save, replace (`replace_id`) or delete a note of a mailbox |
 | `send_email` | Send via SMTP, store a copy in Sent, flag the original as answered when replying. Only available if SMTP is configured and sending is not disabled |
 
-`save_draft`, `send_email`, `reply_message` and `forward_messages` accept `attach_from_messages` (`[{ mailbox, uid, part? }]`) to reuse attachments of existing messages – copied on the server (max. 25 MB per draft), without passing file contents through the conversation.
+`save_draft`, `send_email`, `reply_message` and `forward_messages` accept `attach_from_messages` (`[{ mailbox, uid, part? }]`) to reuse attachments of existing messages – copied on the server (max. 25 MB per draft including the original message text), without passing file contents through the conversation.
 
 All tools take an optional `account` argument; without it, the first configured account is used. Messages are addressed by their IMAP **UID** within a mailbox.
 
@@ -371,6 +371,7 @@ Every MCP client can show text, but support for images, embedded files and links
 - Use `--no-send` if you want write access to mailboxes but never want the model to send email, and `--no-delete` if nothing may ever be deleted.
 - Check the `MCP Log` folder to see what the model changed.
 - Attachment text is untrusted input as well. Documents are parsed in an isolated worker with time and memory limits; download links are short-lived capability URLs.
+- HTML nested deeper than 1000 levels is not converted to text (a notice is returned instead), because such messages could otherwise block the server.
 - HTTP server: keep `MCP_IMAP_SECRET_KEY` secret and backed up, keep registration disabled unless you need it, and run it only behind HTTPS. The web UI uses `__Host-` cookies, CSRF tokens, a strict Content-Security-Policy and rate-limited login. Users can revoke connected applications at any time.
 
 ## Development
