@@ -751,7 +751,7 @@ describe('http server first-run setup and administration', () => {
     db.close();
     const store = new Store(path);
     try {
-      assert.deepEqual({ ...store.findUser('old') }, { id: 1, username: 'old', role: 'user', lang: '', created_at: 0 });
+      assert.deepEqual({ ...store.findUser('old') }, { id: 1, username: 'old', role: 'user', lang: '', active: true, created_at: 0 });
       store.setUserRole(1, 'admin');
       assert.throws(() => store.setUserRole(1, 'user'), /last administrator/);
       assert.throws(() => store.deleteUser(1), /last administrator/);
