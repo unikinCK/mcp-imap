@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { AttachmentLinker } from './attachments.js';
 import type { ServerConfig } from './config.js';
 import { AccountManager, type ConnectionPool } from './imap.js';
+import { withSignatures } from './signatures.js';
 import { buildSkill } from './skill.js';
 import { registerAttachmentTools } from './tools/attachments.js';
 import { registerNoteTools } from './tools/notes.js';
@@ -60,7 +61,7 @@ export function createServer(
   registerNoteTools(server, accounts, config);
   registerSkill(server, () => buildSkill({ config, accounts, downloadLinks: Boolean(options.attachmentLinker) }));
   // Write tools only exist if at least one mailbox may be changed.
-  if (!readOnly && accounts.list().some((a) => accounts.isWritable(a.name))) registerWriteTools(server, accounts, config);
+  if (!readOnly && accounts.list().some((a) => accounts.isWritable(a.name))) registerWriteTools(withSignatures(server, accounts), accounts, config);
   return { server, accounts };
 }
 

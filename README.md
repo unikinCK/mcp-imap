@@ -377,6 +377,12 @@ Every MCP client can show text, but support for images, embedded files and links
 
 **`get_skill`** returns a Markdown guide to the instance. It is built from the actual configuration (server mode, mailboxes with their access level, whether OCR, download links and notes are available) and lists workflows and rules. The content of `MCP_IMAP_SKILL_FILE` is appended as "Instructions for this instance". Use the file for house rules such as filing conventions or tone of replies. The file is read on every call, so changes apply without a restart. Clients that support MCP resources or prompts also get the guide as `mcp-imap://skill` and the prompt `mail_assistant`. The server instructions tell the model to call `get_skill` first.
 
+## Signatures
+
+A mailbox can hold signatures: messages in the folder `Configuration/Signatures`, one per signature. The subject is the name, optionally followed by ` - ` and a rule for its use (`Office (english / formal) - For questions about invoices`); the plain text is the signature. Any mail client can write them.
+
+If the mailbox has signatures, `save_draft`, `send_email`, `reply_message` and `forward_messages` need the argument `signature`: a name, or `none` if the user wants none. Without it nothing is sent or saved; the assistant gets the names and a rule for choosing by language, formality and use. The server puts the signature below the text, so it is always the stored wording. A mailbox without signatures behaves as before.
+
 ## Security notes
 
 - Start in read-only mode unless you really need write access. In read-only mode, write tools do not exist for the model, and the IMAP session cannot modify mailboxes.
