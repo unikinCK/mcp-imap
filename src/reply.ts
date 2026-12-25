@@ -1,7 +1,7 @@
 import type { MessageAddressObject, MessageEnvelopeObject } from 'imapflow';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
 import type { AccountConfig } from './config.js';
-import { bodyOf, escapeHtml, type ForwardSource } from './forward.js';
+import { bodyOf, escapeHtml, originalText, type ForwardSource } from './forward.js';
 import { formatAddress, htmlToPlain } from './messages.js';
 
 export type QuoteLanguage = 'en' | 'de';
@@ -71,17 +71,17 @@ export function replyBodies(
   language: QuoteLanguage,
 ): { text: string; html?: string } {
   const header = quoteHeader(source.envelope, language);
-  const originalText = (source.text ?? (source.html ? htmlToPlain(source.html) : '')).replace(/\s+$/, '');
-  const quoted = originalText
+  const original = originalText(source).trimEnd();
+  const quoted = original
     .split(/\r?\n/)
     .map((line) => (line ? `> ${line}` : '>'))
     .join('\n');
-  const ownText = (text ?? (html ? htmlToPlain(html) : '')).replace(/\s+$/, '');
+  const ownText = (text ?? (html ? htmlToPlain(html) : '')).trimEnd();
   const plain = `${ownText}\n\n${header}\n${quoted}\n`;
 
   if (!source.html && !html) return { text: plain };
   const ownHtml = html ?? `<div>${escapeHtml(ownText).replace(/\n/g, '<br>')}</div>`;
-  const originalHtml = source.html ? bodyOf(source.html) : `<pre>${escapeHtml(originalText)}</pre>`;
+  const originalHtml = source.html ? bodyOf(source.html) : `<pre>${escapeHtml(original)}</pre>`;
   return {
     text: plain,
     html:

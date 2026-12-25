@@ -1,5 +1,6 @@
 import type { FetchMessageObject, ImapFlow, MessageAddressObject, MessageStructureObject } from 'imapflow';
 import { convert as htmlToText } from 'html-to-text';
+import { Parser } from 'htmlparser2';
 
 export interface AttachmentInfo {
   part: string;
@@ -157,7 +158,37 @@ export function truncate(text: string, max: number): { text: string; truncated: 
   return { text: text.slice(0, max), truncated: true };
 }
 
+/**
+ * Deepest element nesting that is converted to text. Parsing takes quadratic time in the nesting
+ * depth and html-to-text overflows the call stack at a few thousand levels, so a crafted message
+ * could stall the server. Real messages stay far below this (mailparser uses the same limit).
+ */
+const MAX_HTML_DEPTH = 1000;
+
+export const HTML_TOO_DEEP_NOTICE = '[HTML content not converted to text: elements are nested too deeply]';
+
+/** Uses the parser of html-to-text, so both agree on the depth; it stops at the first element past the limit. */
+function isNestedTooDeeply(html: string): boolean {
+  let depth = 0;
+  let tooDeep = false;
+  const parser = new Parser({
+    onopentag() {
+      if (++depth > MAX_HTML_DEPTH) {
+        tooDeep = true;
+        parser.pause();
+      }
+    },
+    onclosetag() {
+      depth--;
+    },
+  });
+  parser.end(html);
+  return tooDeep;
+}
+
+/** Converts HTML to plain text; returns a notice instead of the text if the HTML is nested too deeply. */
 export function htmlToPlain(html: string): string {
+  if (isNestedTooDeeply(html)) return HTML_TOO_DEEP_NOTICE;
   return htmlToText(html, {
     wordwrap: false,
     selectors: [

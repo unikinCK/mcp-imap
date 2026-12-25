@@ -6,13 +6,16 @@ import { analyzeStructure, downloadPart, formatAddresses, htmlToPlain, parseHead
 /** Upper limit for everything copied from existing messages into one draft. */
 export const MAX_FORWARD_BYTES = 25 * 1024 * 1024;
 
+/** Longest original HTML that is converted for the plain text version of a forward or reply. */
+const MAX_QUOTED_HTML_CHARS = 2_000_000;
+
 /** Tracks how many bytes may still be copied into the draft being built. */
 export class ByteBudget {
   constructor(public remaining = MAX_FORWARD_BYTES) {}
 
   take(bytes: number): void {
     if (bytes > this.remaining) {
-      throw new ToolError(`Attachments exceed the limit of ${MAX_FORWARD_BYTES / 1024 / 1024} MB per draft.`);
+      throw new ToolError(`Message content and attachments exceed the limit of ${MAX_FORWARD_BYTES / 1024 / 1024} MB per draft.`);
     }
     this.remaining -= bytes;
   }
@@ -38,6 +41,14 @@ export interface ForwardSource {
   raw?: Buffer;
 }
 
+/** Downloads a part completely, or fails if it does not fit into the budget. */
+async function downloadWithinBudget(client: ImapFlow, uid: number, part: string, budget: ByteBudget) {
+  const { meta, data, truncated } = await downloadPart(client, uid, part, budget.remaining + 1);
+  if (truncated) budget.take(budget.remaining + 1);
+  budget.take(data.length);
+  return { meta, data };
+}
+
 async function downloadAttachment(
   client: ImapFlow,
   uid: number,
@@ -45,9 +56,7 @@ async function downloadAttachment(
   budget: ByteBudget,
   info: { filename?: string; contentId?: string; disposition?: string; contentType?: string },
 ): Promise<Mail.Attachment> {
-  const { meta, data, truncated } = await downloadPart(client, uid, part, budget.remaining + 1);
-  if (truncated) budget.take(budget.remaining + 1);
-  budget.take(data.length);
+  const { meta, data } = await downloadWithinBudget(client, uid, part, budget);
   const type = meta.contentType || info.contentType || 'application/octet-stream';
   const contentType = meta.charset && type.startsWith('text/') ? `${type}; charset=${meta.charset}` : type;
   const cid = info.contentId?.replace(/^<|>$/g, '');
@@ -121,8 +130,8 @@ export async function loadForwardSource(
       return { ...base, attachments: [], raw: full.source };
     }
     const structure = analyzeStructure(msg.bodyStructure);
-    const text = structure.text ? (await downloadPart(client, uid, structure.text.part!)).data.toString('utf8') : undefined;
-    const html = structure.html ? (await downloadPart(client, uid, structure.html.part!)).data.toString('utf8') : undefined;
+    const text = structure.text ? (await downloadWithinBudget(client, uid, structure.text.part!, budget)).data.toString('utf8') : undefined;
+    const html = structure.html ? (await downloadWithinBudget(client, uid, structure.html.part!, budget)).data.toString('utf8') : undefined;
     const attachments: Mail.Attachment[] = [];
     const wanted = structure.attachments.filter((a) => {
       if (attachmentMode === 'all') return true;
@@ -157,9 +166,25 @@ function headerLines(env: MessageEnvelopeObject): [string, string][] {
 
 const SEPARATOR = '---------- Forwarded message ----------';
 
-/** Extracts the inner part of <body> so that the original HTML can be embedded. */
+/**
+ * Extracts the inner part of <body> so that the original HTML can be embedded. Searches step by
+ * step, because a single regular expression takes quadratic time on many unclosed <body tags.
+ */
 export function bodyOf(html: string): string {
-  return /<body[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
+  const open = html.search(/<body/i);
+  const start = open < 0 ? -1 : html.indexOf('>', open) + 1;
+  if (start <= 0) return html;
+  let end = -1;
+  for (const match of html.matchAll(/<\/body>/gi)) end = match.index;
+  return end < start ? html : html.slice(start, end);
+}
+
+/** Plain text of the original message for forwards and quotes, converted from HTML if necessary. */
+export function originalText(source: ForwardSource): string {
+  if (source.text !== undefined) return source.text;
+  if (!source.html) return '';
+  if (source.html.length <= MAX_QUOTED_HTML_CHARS) return htmlToPlain(source.html);
+  return `${htmlToPlain(source.html.slice(0, MAX_QUOTED_HTML_CHARS))}\n\n[Text shortened, see the HTML version]`;
 }
 
 export function forwardSubject(sources: ForwardSource[]): string {
@@ -173,8 +198,7 @@ export function forwardBodies(note: string | undefined, sources: ForwardSource[]
   const textBlocks = sources.map((s) => {
     const header = headerLines(s.envelope).map(([k, v]) => `${k}: ${v}`).join('\n');
     if (s.raw) return `${SEPARATOR}\n${header}\n(attached as .eml)`;
-    const body = s.text ?? (s.html ? htmlToPlain(s.html) : '');
-    return `${SEPARATOR}\n${header}\n\n${body}`;
+    return `${SEPARATOR}\n${header}\n\n${originalText(s)}`;
   });
   const text = [note?.trim(), ...textBlocks].filter(Boolean).join('\n\n');
 
