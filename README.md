@@ -131,7 +131,18 @@ See [`examples/accounts.example.json`](examples/accounts.example.json):
 }
 ```
 
-Each `imap`/`smtp` block accepts `host`, `port`, `secure`, `user`, `password` or `passwordEnv`, and `tlsRejectUnauthorized`. `smtp` additionally accepts `from` and `saveToSent`.
+Each `imap`/`smtp` block accepts `host`, `port`, `secure`, `user`, `password` or `passwordEnv`, and `tlsRejectUnauthorized`. `smtp` additionally accepts `from`, `senders`, `senderDomains` and `saveToSent`.
+
+`from` is the default sender. An account that may send as somebody else as well lists the further senders in `senders`, and domains below which it may use every address in `senderDomains` (the exact domain, without its subdomains):
+
+```json
+"smtp": {
+  "host": "smtp.example.com",
+  "from": "Jane Doe <jane@example.com>",
+  "senders": ["Example Shop <shop@example.com>"],
+  "senderDomains": ["orders.example.com"]
+}
+```
 
 Each account can have an `access` level as upper limit, independent of the server mode: `read`, `organize` (flags, copy, verified move, folders, drafts – no delete, no send), `organize-send` (plus sending) or `full` (default). The older `"readOnly": true` is still accepted and means `read`.
 
@@ -325,6 +336,8 @@ mcp-imap manage < request.json
 - `smtp` signs in with the IMAP user and password. A separate SMTP login set in the web UI stays as long as the mailbox and its servers stay the same, and so does a certificate check that was turned off for a server.
 - A new user password disconnects all applications and signs the user out. A deactivated user can neither sign in nor use existing connections.
 - A deactivated user cannot become an administrator. The admin area and `mcp-imap user list` show who is deactivated.
+- `smtp` also takes `senders` and `sender_domains` (see [Multiple accounts via config file](#multiple-accounts-via-config-file)); if you leave them out, the stored ones stay as long as the mailbox and its servers stay the same.
+- `set_senders` changes nothing but the senders of the named accounts: `{"action":"set_senders","user":"alice","accounts":[{"name":"work","from":"Alice <alice@example.com>","senders":[],"sender_domains":["orders.example.com"]}]}`. Accounts that no longer exist or have no SMTP server are skipped.
 - Administrators cannot be changed this way, and no response contains a stored password.
 
 ### What is stored
@@ -342,7 +355,7 @@ mcp-imap manage < request.json
 
 | Tool | Description |
 | --- | --- |
-| `list_accounts` | Configured accounts, server mode and whether each account is writable / can send |
+| `list_accounts` | Configured accounts, server mode, whether each account is writable / can send, and the senders it may use |
 | `list_mailboxes` | All folders with special-use flags, optionally with message and unseen counts |
 | `mailbox_status` | Message/unseen counts, UIDNEXT, UIDVALIDITY |
 | `list_messages` | Newest messages first with pagination (`limit`, `offset`) |
@@ -370,6 +383,8 @@ mcp-imap manage < request.json
 | `send_email` | Send via SMTP, store a copy in Sent, flag the original as answered when replying. Only available if SMTP is configured and sending is not disabled |
 
 `save_draft`, `send_email`, `reply_message` and `forward_messages` accept `attach_from_messages` (`[{ mailbox, uid, part? }]`) to reuse attachments of existing messages – copied on the server (max. 25 MB per draft including the original message text), without passing file contents through the conversation.
+
+The same four tools accept `from`, one of the senders `list_accounts` names. Any other address is refused, and nothing is sent or saved. Without `from`, a reply comes from the address the original was sent to if the account may use it, a reply to your own message keeps its sender, and everything else comes from the default sender. With `senderDomains`, this means that whoever writes to you determines which address of that domain a reply without `from` uses; pass `from` to choose it yourself.
 
 All tools take an optional `account` argument; without it, the first configured account is used. Messages are addressed by their IMAP **UID** within a mailbox.
 

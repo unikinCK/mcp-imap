@@ -1,13 +1,13 @@
 // Signatures of the mailbox. Runs against the IMAP server
 // of IMAP_TEST_HOST like integration.test.mjs; a small SMTP server of its own records what is sent.
 import assert from 'node:assert/strict';
-import { createServer } from 'node:net';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
+import { recordingSmtp } from './smtp.mjs';
 
 const host = process.env.IMAP_TEST_HOST;
 const port = process.env.IMAP_TEST_PORT ?? '3143';
@@ -20,24 +20,6 @@ const NAMES = ['Büro (german / formal)', 'Apple (german / casual) - Für Freund
 const TOOLS = ['save_draft', 'forward_messages', 'reply_message', 'send_email'];
 
 let smtp, imap, client, sent, folder, drafts, uids;
-
-function serveSmtp(socket) {
-  let data = false;
-  let buffer = '';
-  socket.setEncoding('latin1');
-  socket.on('error', () => {});
-  socket.write('220 test\r\n');
-  socket.on('data', (chunk) => {
-    buffer += chunk;
-    for (let end; (end = buffer.indexOf(data ? '\r\n.\r\n' : '\r\n')) >= 0; ) {
-      const line = buffer.slice(0, end);
-      buffer = buffer.slice(end + (data ? 5 : 2));
-      if (data) sent.push(Buffer.from(`${line}\r\n`.replace(/^\.\./gm, '.'), 'latin1'));
-      data = !data && /^DATA/i.test(line);
-      socket.write(data ? '354 go\r\n' : '250 ok\r\n');
-    }
-  });
-}
 
 const message = (subject, body, type = 'text/plain') =>
   Buffer.from(
@@ -99,8 +81,7 @@ describe('signatures', { skip: !host && 'IMAP_TEST_HOST not set' }, () => {
   };
 
   before(async () => {
-    smtp = createServer(serveSmtp);
-    await new Promise((resolve) => smtp.listen(0, '127.0.0.1', resolve));
+    smtp = await recordingSmtp((raw) => sent.push(raw));
     imap = new ImapFlow({ host, port: Number(port), secure: false, auth: { user, pass: password }, logger: false });
     await imap.connect();
     const path = (...names) => names.join(imap.namespace?.delimiter || '.');

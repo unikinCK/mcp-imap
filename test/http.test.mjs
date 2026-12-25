@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import nodemailer from 'nodemailer';
+import { manage } from '../dist/cli/manage.js';
 import { verifyDownloadToken } from '../dist/http/download.js';
 import { Store } from '../dist/http/store.js';
 import { makePdf } from './fixtures.mjs';
@@ -790,6 +791,60 @@ describe('http server first-run setup and administration', () => {
       assert.match(await res.text(), /deactivated user cannot become an administrator/);
       assert.equal(store.findUser('dora').role, 'user');
     } finally {
+      store.close();
+    }
+  });
+
+  test('saving a mail account on /account keeps its senders, but not for another mailbox', async () => {
+    const server = await start('senders.db');
+    server.cli('add', 'root');
+    const store = new Store(join(dataDir, 'senders.db'), env.MCP_IMAP_SECRET_KEY);
+    try {
+      const { id: userId } = store.findUser('root');
+      const senders = { senders: ['Shop <shop@example.com>'], senderDomains: ['catch.example'] };
+      const imap = { host: 'localhost', port: 993, secure: true, user: 'root@example.com', password: 'x' };
+      const smtp = { host: 'localhost', port: 465, secure: true, user: imap.user, password: 'x', from: imap.user, saveToSent: true, ...senders };
+      const id = store.saveMailAccount(userId, undefined, 'mail', { imap, smtp, access: 'full' });
+      const { browser } = await login(server, 'root');
+      const save = async (user, extra) => {
+        const form = { name: 'mail', access: 'full', imap_host: 'localhost', imap_secure: '1', imap_user: user, smtp_host: 'localhost', smtp_secure: '1', smtp_from: 'New <new@example.com>', ...extra };
+        assert.equal((await post(browser, `/account/mail/${id}`, form)).status, 303);
+        const { from, senders: list, senderDomains } = store.listMailAccounts(userId)[0].settings.smtp;
+        return { from, senders: list, senderDomains };
+      };
+      assert.deepEqual(await save(imap.user), { from: 'New <new@example.com>', ...senders });
+      const none = { from: 'New <new@example.com>', senders: undefined, senderDomains: undefined };
+      assert.deepEqual(await save(imap.user, { imap_host: 'other.example.com' }), none);
+      store.saveMailAccount(userId, id, 'mail', { imap, smtp, access: 'full' });
+      assert.deepEqual(await save('other@example.com'), none);
+    } finally {
+      store.close();
+    }
+  });
+
+  test('a connected application sees changed senders without connecting again', async () => {
+    const server = await start('changed-senders.db');
+    server.cli('add', 'root');
+    server.cli('add', 'dora');
+    const store = new Store(join(dataDir, 'changed-senders.db'), env.MCP_IMAP_SECRET_KEY);
+    const mcp = new Client({ name: 'http-test', version: '0.0.0' });
+    try {
+      const { id: userId } = store.findUser('dora');
+      const imap = { host: 'localhost', port: 993, secure: true, user: 'dora@example.com', password: 'x' };
+      const smtp = { host: 'localhost', port: 465, secure: true, user: imap.user, password: 'x', from: imap.user, saveToSent: true };
+      store.saveMailAccount(userId, undefined, 'mail', { imap, smtp, access: 'full' });
+      const { access } = store.issueTokens(store.createGrant(userId, 'client', ['mail:read', 'mail:organize', 'mail:send'], `${server.url}/mcp`), 600, 600);
+      await mcp.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${access}` } } }));
+      const senders = async () => {
+        const [a] = JSON.parse((await mcp.callTool({ name: 'list_accounts', arguments: {} })).content[0].text).accounts;
+        return [a.defaultSender, a.senders, a.senderDomains];
+      };
+      assert.deepEqual(await senders(), ['dora@example.com', undefined, undefined]);
+      const account = { name: 'mail', from: 'Dora <dora@example.com>', senders: ['Shop <shop@example.com>'], sender_domains: ['catch.example'] };
+      assert.deepEqual(await manage(store, { action: 'set_senders', user: 'dora', accounts: [account] }), { ok: true });
+      assert.deepEqual(await senders(), [account.from, account.senders, account.sender_domains]);
+    } finally {
+      await mcp.close();
       store.close();
     }
   });

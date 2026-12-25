@@ -17,7 +17,8 @@ import {
 } from '../forward.js';
 import { ownAddresses, replyBodies, replyRecipients, replySubject } from '../reply.js';
 import { type AccountManager, findSpecialUse, ToolError } from '../imap.js';
-import { formatAddresses, parseHeaders } from '../messages.js';
+import { formatAddress, formatAddresses, parseHeaders } from '../messages.js';
+import { type AnsweredMessage, chooseSender, type Sender } from '../senders.js';
 import { accountArg, handler, json, mailboxArg, uidsArg } from './common.js';
 
 const SYSTEM_FLAGS: Record<string, string> = {
@@ -49,8 +50,17 @@ const addressList = z
   .optional()
   .describe('One address or a list, e.g. "Jane Doe <jane@example.com>".');
 
+const senderArg = z
+  .string()
+  .optional()
+  .describe(
+    'Sender address, one of the senders list_accounts names for the account. Omit it for the usual choice: a reply comes ' +
+      'from the address the original was sent to, everything else from the default sender.',
+  );
+
 const composeSchema = {
   account: accountArg,
+  from: senderArg,
   to: addressList,
   cc: addressList,
   bcc: addressList,
@@ -90,6 +100,7 @@ const composeSchema = {
 };
 
 type ComposeArgs = {
+  from?: string;
   to?: string | string[];
   cc?: string | string[];
   bcc?: string | string[];
@@ -115,9 +126,16 @@ interface ReplyContext {
   references?: string;
   subject?: string;
   replyTo?: string[];
+  answered: AnsweredMessage;
+}
+
+/** Whether the messages of this mailbox were sent by the account itself. */
+async function isSentMailbox(client: ImapFlow, mailbox: string): Promise<boolean> {
+  return (await findSpecialUse(client, '\\Sent'))?.path === mailbox;
 }
 
 async function loadReplyContext(client: ImapFlow, ref: { mailbox: string; uid: number }): Promise<ReplyContext> {
+  const sent = await isSentMailbox(client, ref.mailbox);
   const lock = await client.getMailboxLock(ref.mailbox, { readOnly: true });
   try {
     const msg = await client.fetchOne(String(ref.uid), { uid: true, envelope: true, headers: ['references'] }, { uid: true });
@@ -129,14 +147,16 @@ async function loadReplyContext(client: ImapFlow, ref: { mailbox: string; uid: n
       references: parseHeaders(msg.headers)['references']?.join(' '),
       subject: env.subject,
       replyTo: formatAddresses(env.replyTo?.length ? env.replyTo : env.from),
+      answered: { from: env.from, to: env.to, cc: env.cc, sent },
     };
   } finally {
     lock.release();
   }
 }
 
-function fromAddress(account: AccountConfig): string {
-  return account.smtp?.from ?? account.imap.user;
+/** The default sender goes to nodemailer as it is configured. */
+function fromAddress(account: AccountConfig, sender?: Sender): string | Sender {
+  return sender ?? account.smtp?.from ?? account.imap.user;
 }
 
 async function buildMessage(account: AccountConfig, args: ComposeArgs, reply?: ReplyContext, extra: ComposeExtra = {}) {
@@ -149,8 +169,9 @@ async function buildMessage(account: AccountConfig, args: ComposeArgs, reply?: R
     const original = reply.subject ?? '';
     subject = /^re:/i.test(original) ? original : `Re: ${original}`;
   }
-  const from = fromAddress(account);
-  const domain = /@([^>\s]+)/.exec(from)?.[1] ?? 'localhost';
+  const from = fromAddress(account, chooseSender(account, args.from, reply?.answered));
+  const sender = typeof from === 'string' ? from : formatAddress(from);
+  const domain = /@([^>\s]+)/.exec(sender)?.[1] ?? 'localhost';
   const options: Mail.Options = {
     from,
     to,
@@ -183,6 +204,7 @@ async function buildMessage(account: AccountConfig, args: ComposeArgs, reply?: R
   const attachmentNames = (options.attachments ?? []).map((a) => a.filename || (a.cid ? `inline:${a.cid}` : 'unnamed'));
   return {
     raw,
+    sender,
     envelope: mail.getEnvelope(),
     messageId: options.messageId as string,
     subject: options.subject as string,
@@ -503,7 +525,7 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
         audit.assertNotProtected(client, args.drafts_mailbox);
         const reply = args.reply_to_message ? await loadReplyContext(client, args.reply_to_message) : undefined;
         const attachments = await loadAttachmentRefs(client, args.attach_from_messages ?? [], new ByteBudget());
-        const { raw, messageId, envelope, subject, attachmentNames } = await buildMessage(account, args, reply, { attachments });
+        const { raw, sender, messageId, envelope, subject, attachmentNames } = await buildMessage(account, args, reply, { attachments });
         const drafts = args.drafts_mailbox ?? (await findSpecialUse(client, '\\Drafts'))?.path;
         if (!drafts) throw new ToolError('No Drafts mailbox found. Pass drafts_mailbox explicitly.');
         const result = await client.append(drafts, raw, ['\\Draft', '\\Seen']);
@@ -512,9 +534,9 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
           action: 'save_draft',
           summary: `Draft saved: "${subject}"`,
           mailbox: drafts,
-          details: { to: envelope.to, uid: result.uid, messageId, inReplyTo: reply?.messageId, attachments: attachmentNames },
+          details: { from: sender, to: envelope.to, uid: result.uid, messageId, inReplyTo: reply?.messageId, attachments: attachmentNames },
         });
-        return json({ savedTo: drafts, uid: result.uid, messageId, attachments: attachmentNames, ...log });
+        return json({ savedTo: drafts, uid: result.uid, messageId, from: sender, attachments: attachmentNames, ...log });
       });
     }),
   );
@@ -530,6 +552,7 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
         'mode "attachment" attaches each original as .eml file.' + logNote,
       inputSchema: {
         account: accountArg,
+        from: senderArg,
         mailbox: mailboxArg,
         uids: z.array(z.number().int().positive()).min(1).max(20).describe('Messages to forward (UIDs in mailbox).'),
         to: addressList,
@@ -565,9 +588,9 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
             : s.attachments,
         );
         const bodies = forwardBodies(args.note, sources);
-        const { raw, messageId, subject, attachmentNames, envelope } = await buildMessage(
+        const { raw, sender, messageId, subject, attachmentNames, envelope } = await buildMessage(
           account,
-          { to: args.to, cc: args.cc, bcc: args.bcc, subject: args.subject ?? forwardSubject(sources) },
+          { from: args.from, to: args.to, cc: args.cc, bcc: args.bcc, subject: args.subject ?? forwardSubject(sources) },
           undefined,
           {
             text: bodies.text,
@@ -593,13 +616,14 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
           summary: `Forward draft saved: "${subject}" (${sources.length} message(s), ${attachmentNames.length} attachment(s))`,
           mailbox: args.mailbox,
           messages,
-          details: { to: envelope.to, mode: args.mode, draftsMailbox: drafts, uid: result.uid, attachments: attachmentNames },
+          details: { from: sender, to: envelope.to, mode: args.mode, draftsMailbox: drafts, uid: result.uid, attachments: attachmentNames },
         });
         return json({
           savedTo: drafts,
           uid: result.uid,
           messageId,
           subject,
+          from: sender,
           to: envelope.to,
           attachments: attachmentNames,
           sizeBytes: raw.length,
@@ -626,6 +650,7 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
         logNote,
       inputSchema: {
         account: accountArg,
+        from: senderArg,
         mailbox: mailboxArg,
         uid: z.number().int().positive().describe('UID of the message to reply to.'),
         text: z.string().optional().describe('Your reply (plain text). Either text or html is required.'),
@@ -659,7 +684,10 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
         const source = await loadForwardSource(client, args.mailbox, args.uid, false, budget, attachmentMode);
         const extraAttachments = await loadAttachmentRefs(client, args.attach_from_messages ?? [], budget);
 
-        const recipients = replyRecipients(source.envelope, ownAddresses(account), args.reply_all);
+        const { from, to: originalTo, cc: originalCc } = source.envelope;
+        const answered = { from, to: originalTo, cc: originalCc, sent: await isSentMailbox(client, args.mailbox) };
+        const replySender = chooseSender(account, args.from, answered);
+        const recipients = replyRecipients(source.envelope, ownAddresses(account, answered), args.reply_all, replySender?.address);
         const to = [...recipients.to, ...toList(args.to)];
         const cc = [...recipients.cc, ...toList(args.cc)];
         if (!to.length && args.send) throw new ToolError('Could not determine a recipient. Pass "to" explicitly.');
@@ -670,10 +698,11 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
           messageId: source.messageId,
           references: source.references,
           subject: source.envelope.subject,
+          answered,
         };
-        const { raw, envelope, messageId, subject, attachmentNames } = await buildMessage(
+        const { raw, sender, envelope, messageId, subject, attachmentNames } = await buildMessage(
           account,
-          { to, cc: cc.length ? cc : undefined, bcc: args.bcc, subject: args.subject ?? replySubject(source.envelope.subject) },
+          { from: args.from, to, cc: cc.length ? cc : undefined, bcc: args.bcc, subject: args.subject ?? replySubject(source.envelope.subject) },
           reply,
           { text: bodies.text ?? '', html: bodies.html, attachments: [...source.attachments, ...extraAttachments] },
         );
@@ -701,12 +730,13 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
             summary: `Reply sent: "${subject}" to ${envelope.to.join(', ')}`,
             mailbox: args.mailbox,
             messages,
-            details: { recipients: envelope.to, messageId, accepted: info.accepted, rejected: info.rejected, savedTo, attachments: attachmentNames },
+            details: { from: sender, recipients: envelope.to, messageId, accepted: info.accepted, rejected: info.rejected, savedTo, attachments: attachmentNames },
           });
           return json({
             sent: true,
             messageId,
             subject,
+            from: sender,
             to,
             cc,
             accepted: info.accepted,
@@ -727,9 +757,9 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
           summary: `Reply draft saved: "${subject}"${to.length ? ` to ${to.join(', ')}` : ''}`,
           mailbox: args.mailbox,
           messages,
-          details: { to, cc, draftsMailbox: drafts, uid: result.uid, messageId, attachments: attachmentNames },
+          details: { from: sender, to, cc, draftsMailbox: drafts, uid: result.uid, messageId, attachments: attachmentNames },
         });
-        return json({ sent: false, savedTo: drafts, uid: result.uid, messageId, subject, to, cc, attachments: attachmentNames, ...log });
+        return json({ sent: false, savedTo: drafts, uid: result.uid, messageId, subject, from: sender, to, cc, attachments: attachmentNames, ...log });
       });
     }),
   );
@@ -761,7 +791,7 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
       return accounts.withClient(args.account, async (client) => {
         const reply = args.reply_to_message ? await loadReplyContext(client, args.reply_to_message) : undefined;
         const attachments = await loadAttachmentRefs(client, args.attach_from_messages ?? [], new ByteBudget());
-        const { raw, envelope, messageId, subject, attachmentNames } = await buildMessage(account, args, reply, { attachments });
+        const { raw, sender, envelope, messageId, subject, attachmentNames } = await buildMessage(account, args, reply, { attachments });
         if (!envelope.to?.length) throw new ToolError('At least one recipient is required.');
 
         const { info, savedTo, saveError } = await deliver(
@@ -776,7 +806,7 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
           action: 'send_email',
           summary: `Sent: "${subject}" to ${envelope.to.join(', ')}`,
           details: {
-            from: envelope.from,
+            from: sender,
             recipients: envelope.to,
             messageId,
             inReplyTo: reply?.messageId,
@@ -788,6 +818,7 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
         });
         return json({
           messageId,
+          from: sender,
           accepted: info.accepted,
           rejected: info.rejected,
           response: info.response,

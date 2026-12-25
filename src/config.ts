@@ -17,7 +17,12 @@ export interface SmtpSettings {
   secure: boolean;
   user?: string;
   password?: string;
+  /** The default sender. */
   from: string;
+  /** Further senders of the account, e.g. "Jane Doe <jane@example.com>". */
+  senders?: string[];
+  /** Domains below which the account may send from every address. */
+  senderDomains?: string[];
   tlsRejectUnauthorized: boolean;
   /** Append a copy of every sent message to the "Sent" mailbox. */
   saveToSent: boolean;
@@ -220,6 +225,12 @@ function buildImap(raw: Record<string, unknown>, env: NodeJS.ProcessEnv, ctx: st
   };
 }
 
+function stringList(value: unknown, ctx: string): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string' || !v.trim())) throw new ConfigError(`${ctx} must be a list of strings.`);
+  return value as string[];
+}
+
 function buildSmtp(
   raw: Record<string, unknown> | undefined,
   imap: ImapSettings,
@@ -237,6 +248,8 @@ function buildSmtp(
     user,
     password,
     from: typeof raw.from === 'string' && raw.from ? raw.from : user,
+    senders: stringList(raw.senders, `${ctx}.senders`),
+    senderDomains: stringList(raw.senderDomains, `${ctx}.senderDomains`),
     tlsRejectUnauthorized: parseBool(raw.tlsRejectUnauthorized, true, `${ctx}.tlsRejectUnauthorized`),
     saveToSent: parseBool(raw.saveToSent, true, `${ctx}.saveToSent`),
   };

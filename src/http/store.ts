@@ -43,6 +43,21 @@ export interface AuthCode extends AuthRequest {
   userId: number;
 }
 
+export type ServerAddress = Pick<ImapSettings, 'host' | 'port' | 'secure'>;
+
+export function sameServer(a: ServerAddress, b: ServerAddress): boolean {
+  return a.host === b.host && a.port === b.port && a.secure === b.secure;
+}
+
+/** Whether the new settings still mean the stored mailbox on the servers it was entered for. */
+export function sameMailbox(stored: MailAccountSettings, next: { imap: ServerAddress & { user: string }; smtp?: ServerAddress }): boolean {
+  return (
+    stored.imap.user === next.imap.user &&
+    sameServer(stored.imap, next.imap) &&
+    (!next.smtp || (stored.smtp !== undefined && sameServer(stored.smtp, next.smtp)))
+  );
+}
+
 export interface Grant {
   id: number;
   user_id: number;
@@ -324,6 +339,18 @@ export class Store {
         this.saveMailAccount(id, existing.find((e) => e.name === account.name)?.id, account.name, account.settings);
       }
       return id;
+    });
+  }
+
+  /** Changes only the senders, in one step, so that it never undoes another change to the same accounts. */
+  setSenders(userId: number, accounts: ({ name: string } & Pick<SmtpSettings, 'from' | 'senders' | 'senderDomains'>)[]): void {
+    this.tx(() => {
+      const existing = this.listMailAccounts(userId);
+      for (const { name, ...senders } of accounts) {
+        const account = existing.find((e) => e.name === name);
+        if (!account?.settings.smtp) continue;
+        this.saveMailAccount(userId, account.id, name, { ...account.settings, smtp: { ...account.settings.smtp, ...senders } });
+      }
     });
   }
 
