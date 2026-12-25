@@ -66,6 +66,7 @@ const en: Record<string, string> = {
 
   'account.title': 'Account',
   'account.heading': 'Your MCP server',
+  'account.managed': 'Your administrator manages the mail accounts, the permissions and the password of this user.',
   'account.addUrl': 'Add this URL as a remote MCP server / custom connector in Claude or another MCP client:',
   'account.mode': 'Server mode: <strong>{mode}</strong>.',
   'mode.read-only': 'read-only',
@@ -258,6 +259,7 @@ const fr: Record<string, string> = {
   'access.full.text': 'Tout, y compris la suppression de messages et de dossiers.',
 
   'account.title': 'Compte',
+  'account.managed': 'Votre administrateur gère les comptes mail, les autorisations et le mot de passe de cet utilisateur.',
   'account.heading': 'Votre serveur MCP',
   'account.addUrl': 'Ajoutez cette URL comme serveur MCP distant / connecteur personnalisé dans Claude ou un autre client MCP :',
   'account.mode': 'Mode du serveur : <strong>{mode}</strong>.',

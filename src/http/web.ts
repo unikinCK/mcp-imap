@@ -391,6 +391,7 @@ export function webRouter({ store, config, setupCode, onUserChanged }: WebOption
         requested: normalizeScopes(request.scopes),
         available: grantableScopes(config),
         accountCount: store.listMailAccounts(user.id).length,
+        managed: managed(user),
       }),
     );
   });
@@ -420,6 +421,20 @@ export function webRouter({ store, config, setupCode, onUserChanged }: WebOption
   );
 
   // ---- account management ---------------------------------------------------------------------
+
+  /** With MCP_IMAP_ACCOUNT_SELF_SERVICE=false only administrators reach the pages below /account. */
+  const managed = (user: User) => !config.accountSelfService && user.role !== 'admin';
+
+  router.use('/account', (req, res, next) => {
+    const user = currentUser(req);
+    if (!user || !managed(user)) return next();
+    const t = tOf(req);
+    render(
+      res,
+      messagePage({ title: t('account.title'), t, user, csrf: csrfToken(req, res), heading: t('account.title'), text: t('account.managed') }),
+      403,
+    );
+  });
 
   const showAccount = (req: Request, res: Response, user: User, extra: { error?: string; notice?: string } = {}, status = 200) => {
     const t = tOf(req);

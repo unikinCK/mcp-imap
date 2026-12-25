@@ -17,6 +17,8 @@ export interface HttpConfig {
   secretKey: string;
   /** Self-registration: `false` = always closed, otherwise the initial value of the switch in the admin area. */
   allowRegistration?: boolean;
+  /** Whether users without the administrator role manage their own mail accounts, connections and password. */
+  accountSelfService: boolean;
   /** Web UI language, or `auto` to follow `Accept-Language` per request (default). */
   lang: Locale | 'auto';
   trustProxy: boolean;
@@ -104,6 +106,7 @@ export function loadHttpConfig(
     allowRegistration: env.MCP_IMAP_ALLOW_REGISTRATION
       ? bool(env.MCP_IMAP_ALLOW_REGISTRATION, false, 'MCP_IMAP_ALLOW_REGISTRATION')
       : undefined,
+    accountSelfService: bool(env.MCP_IMAP_ACCOUNT_SELF_SERVICE, true, 'MCP_IMAP_ACCOUNT_SELF_SERVICE'),
     lang: uiLang(env.MCP_IMAP_LANG),
     trustProxy: bool(env.MCP_IMAP_TRUST_PROXY, false, 'MCP_IMAP_TRUST_PROXY'),
     accessTokenTtl: int(env.MCP_IMAP_ACCESS_TOKEN_TTL, 3600, 'MCP_IMAP_ACCESS_TOKEN_TTL'),
