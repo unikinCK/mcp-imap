@@ -35,6 +35,9 @@ export class ConnectionPool {
   private readonly states = new Map<string, AccountState>();
   lastUsed = Date.now();
 
+  /** @param noopTimeoutMs How long a reused connection may take to answer before it is replaced. */
+  constructor(private readonly noopTimeoutMs = 10_000) {}
+
   state(account: AccountConfig): AccountState {
     this.lastUsed = Date.now();
     const key = JSON.stringify(account.imap);
@@ -53,7 +56,11 @@ export class ConnectionPool {
   }
 
   async connect(state: AccountState): Promise<ImapFlow> {
-    if (state.client?.usable) return state.client;
+    const reused = state.client;
+    if (reused?.usable) {
+      if (await this.refresh(reused)) return reused;
+      reused.close();
+    }
     state.client = undefined;
     const { imap } = state.config;
     const client = new ImapFlow({
@@ -75,6 +82,31 @@ export class ConnectionPool {
     await client.connect();
     state.client = client;
     return client;
+  }
+
+  /**
+   * Brings a connection from an earlier call up to date. Its mailbox may still be selected, and
+   * imapflow does not select it again, so new and removed messages would stay invisible until the
+   * server reports them; NOOP makes it do so. Returns false if the connection must be replaced.
+   */
+  private async refresh(client: ImapFlow): Promise<boolean> {
+    // noop() resolves even if the server rejects the command, so look at the response itself.
+    let ok = false;
+    const onResponse = ({ response }: { response: string }) => {
+      ok = response.toUpperCase() === 'OK';
+    };
+    client.on('response', onResponse);
+    // Closing the client settles a NOOP that a silently lost connection would never answer.
+    const timer = setTimeout(() => client.close(), this.noopTimeoutMs);
+    try {
+      await client.noop();
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+      client.off('response', onResponse);
+    }
+    return ok && client.usable;
   }
 
   async closeAll(): Promise<void> {
