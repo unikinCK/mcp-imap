@@ -1,7 +1,7 @@
 import type { ImapFlow } from 'imapflow';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import type { AccountConfig } from './config.js';
-import { isFolder, resolveFolder } from './folders.js';
+import { isBelow, isFolder, nestedFolder, resolveFolder } from './folders.js';
 import { ToolError } from './imap.js';
 import { formatAddresses } from './messages.js';
 
@@ -24,6 +24,12 @@ export interface AuditEntry {
 
 const MAX_LISTED_MESSAGES = 100;
 
+/** Servers ignore a delimiter at the end of a folder name. */
+function withoutTrailing(client: ImapFlow, path: string): string {
+  const delimiter = client.namespace?.delimiter || '/';
+  return path.endsWith(delimiter) ? path.slice(0, -delimiter.length) : path;
+}
+
 /**
  * Writes an audit trail of all changing actions as messages into a folder of the affected
  * mailbox (default "MCP Log"). The folder can be read through the tools but never modified.
@@ -38,6 +44,8 @@ export class AuditLog {
     private readonly actor: string,
     /** Folder with the mailbox notes, which only the notes tools may change. */
     private readonly notesFolder?: string,
+    /** Folder with the signatures, which only the user may change. */
+    private readonly signaturesFolder?: string,
   ) {}
 
   get enabled(): boolean {
@@ -49,7 +57,7 @@ export class AuditLog {
     return isFolder(client, this.folder, path);
   }
 
-  /** Rejects the audit log folder and the notes folder as source or target of generic tools. */
+  /** Rejects the audit log folder, the notes folder and the signatures folder as source or target of generic tools. */
   assertNotProtected(client: ImapFlow, ...paths: (string | undefined)[]): void {
     for (const path of paths) {
       if (this.isLogFolder(client, path)) {
@@ -57,6 +65,21 @@ export class AuditLog {
       }
       if (isFolder(client, this.notesFolder, path)) {
         throw new ToolError(`"${path}" holds the mailbox notes. Change them with save_note and delete_note.`);
+      }
+      if (this.signaturesFolder && path && isFolder(client, nestedFolder(client, this.signaturesFolder), withoutTrailing(client, path))) {
+        throw new ToolError(`"${path}" holds the signatures of the mailbox. Only the user can change them, in a mail client.`);
+      }
+    }
+  }
+
+  /** Like assertNotProtected for whole folders: also rejects a parent of the signatures folder. */
+  assertTreeNotProtected(client: ImapFlow, ...paths: string[]): void {
+    this.assertNotProtected(client, ...paths);
+    if (!this.signaturesFolder) return;
+    const folder = nestedFolder(client, this.signaturesFolder);
+    for (const path of paths) {
+      if (isBelow(client, folder, path)) {
+        throw new ToolError(`"${path}" contains the signatures of the mailbox. Only the user can change them, in a mail client.`);
       }
     }
   }

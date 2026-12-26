@@ -8,6 +8,7 @@ export interface HttpConfig {
   allowDelete: boolean;
   logFolder?: string;
   notesFolder?: string;
+  signaturesFolder?: string;
   skillFile?: string;
   publicUrl: URL;
   host: string;

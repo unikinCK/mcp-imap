@@ -86,6 +86,7 @@ General settings:
 | `MCP_IMAP_ALLOW_DELETE` | `true` | Set to `false` to disallow deleting messages and folders (same as `--no-delete`) |
 | `MCP_IMAP_LOG_FOLDER` | `MCP Log` | Folder for the audit log of all changes; `off` disables it |
 | `MCP_IMAP_NOTES_FOLDER` | `MCP Notes` | Folder for the [mailbox notes](#mailbox-notes-and-instance-guide); `off` disables them |
+| `MCP_IMAP_SIGNATURES_FOLDER` | – | Folder with the [signatures](#signatures) of each mailbox, e.g. `Configuration/Signatures`. Not set: signatures are off |
 | `MCP_IMAP_SKILL_FILE` | – | Markdown file with instructions for this instance, appended to `get_skill` |
 | `MCP_IMAP_MAX_BODY_CHARS` | `50000` | Default maximum length of a returned message body |
 | `MCP_IMAP_MAX_ATTACHMENT_BYTES` | `10485760` | Maximum attachment size returned by `get_attachment` |
@@ -410,6 +411,14 @@ Every MCP client can show text, but support for images, embedded files and links
 - Saving and deleting needs write access to the mailbox (organize level); read-only clients can read notes.
 
 **`get_skill`** returns a Markdown guide to the instance. It is built from the actual configuration (server mode, mailboxes with their access level, whether OCR, download links and notes are available) and lists workflows and rules. The content of `MCP_IMAP_SKILL_FILE` is appended as "Instructions for this instance". Use the file for house rules such as filing conventions or tone of replies. The file is read on every call, so changes apply without a restart. Clients that support MCP resources or prompts also get the guide as `mcp-imap://skill` and the prompt `mail_assistant`. The server instructions tell the model to call `get_skill` first.
+
+## Signatures
+
+Signatures are off by default. Set `MCP_IMAP_SIGNATURES_FOLDER`, for example to `Configuration/Signatures` (`/` separates nested folders on every server), to enable them. A mailbox can then hold signatures: messages in this folder, one per signature. The subject is the name, optionally followed by ` - ` and a rule for its use (`Office (english / formal) - For questions about invoices`); the plain text is the signature. Any mail client can write them.
+
+If the mailbox has signatures, `save_draft`, `send_email`, `reply_message` and `forward_messages` need the argument `signature`: a name, or `none` if the user wants none. Without it nothing is sent or saved; the assistant gets the names and a rule for choosing by language, formality and use. The server puts the signature below the text, so it is always the stored wording. A mailbox without signatures behaves as before.
+
+The tools of this server cannot change the signatures folder, so that no message can talk the assistant into planting a signature.
 
 ## Security notes
 
