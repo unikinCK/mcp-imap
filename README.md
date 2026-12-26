@@ -263,6 +263,7 @@ then run `/mcp` in Claude Code to authenticate.
 | `MCP_IMAP_TLS_CERT` / `MCP_IMAP_TLS_KEY` | – | PEM files to serve HTTPS directly |
 | `MCP_IMAP_DB` | `./data/mcp-imap.db` | SQLite database |
 | `MCP_IMAP_ALLOW_REGISTRATION` | – | Self-registration on `/signup`. Not set: closed until an administrator opens it in the admin area; `true`: open until an administrator closes it; `false`: always closed, the admin area cannot change it |
+| `MCP_IMAP_ACCOUNT_SELF_SERVICE` | `true` | `false`: only administrators can open `/account`. All other users can sign in and connect an application, but not change their mail accounts, permission levels, connections or password; whoever runs the server does that for them |
 | `MCP_IMAP_LANG` | `auto` | Default language of the web UI (login, consent, account pages): `en`, `fr` or `auto` – with `auto` each request follows the browser's `Accept-Language`, falling back to English. Every user can also pick a language in the account page, overriding this |
 | `MCP_IMAP_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` from one reverse proxy |
 | `MCP_IMAP_ACCESS_TOKEN_TTL` | `3600` | Access token lifetime in seconds |

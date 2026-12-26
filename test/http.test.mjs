@@ -707,6 +707,69 @@ describe('http server first-run setup and administration', () => {
     assert.equal((await post(browser, '/admin/registration', { enabled: '1' })).status, 400);
   });
 
+  test('MCP_IMAP_ACCOUNT_SELF_SERVICE=false leaves /account to administrators', async () => {
+    const server = await start('managed.db', { MCP_IMAP_ACCOUNT_SELF_SERVICE: 'false' });
+    server.cli('add', 'root');
+    server.cli('add', 'dora');
+    const store = new Store(join(dataDir, 'managed.db'), env.MCP_IMAP_SECRET_KEY);
+    try {
+      const dora = store.findUser('dora');
+      const { browser, status } = await login(server, 'dora');
+      assert.equal(status, 303);
+
+      const settings = { imap: { host: 'localhost', port: 993, secure: true, user: 'dora', password: 'x' }, access: 'read' };
+      const consent = async () => {
+        const client = await (
+          await fetch(`${server.url}/register`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ client_name: 'App', redirect_uris: [redirectUri], token_endpoint_auth_method: 'none' }),
+          })
+        ).json();
+        const query = new URLSearchParams({
+          response_type: 'code',
+          client_id: client.client_id,
+          redirect_uri: redirectUri,
+          code_challenge: pkce().challenge,
+          code_challenge_method: 'S256',
+        });
+        const path = (await browser.request(`/authorize?${query}`)).headers.get('location');
+        const html = await (await browser.request(path)).text();
+        const request = new URL(path, server.url).searchParams.get('request');
+        const res = await post(browser, '/oauth/consent', { request, action: 'approve' });
+        return { html, callback: new URL(res.headers.get('location')) };
+      };
+
+      const without = await consent();
+      assert.match(without.html, /Your administrator manages/);
+      assert.doesNotMatch(without.html, /<a href="\/account">/);
+
+      store.saveMailAccount(dora.id, undefined, 'mail', settings);
+      const [{ id }] = store.listMailAccounts(dora.id);
+      const { callback, html } = await consent();
+      assert.ok(callback.searchParams.get('code'), 'connecting an application still works');
+      assert.doesNotMatch(html, /Your administrator manages/);
+
+      const before = JSON.stringify([store.listMailAccounts(dora.id), store.listGrants(dora.id), store.getUser(dora.id)]);
+      for (const path of ['/account', '/ACCOUNT/', `/account/mail/${id}`]) {
+        const res = await browser.request(path);
+        assert.equal(res.status, 403, path);
+        assert.match(await res.text(), /Your administrator manages/);
+      }
+      const form = { name: 'more', access: 'full', imap_host: 'localhost', imap_user: 'dora', imap_password: 'y', lang: 'fr', current: PASSWORD, password: 'another password' };
+      for (const path of ['mail', `mail/${id}`, `mail/${id}/delete`, `mail/${id}/test`, 'grants/1/revoke', 'lang', 'password']) {
+        assert.equal((await post(browser, `/account/${path}`, form)).status, 403, path);
+      }
+      assert.equal(JSON.stringify([store.listMailAccounts(dora.id), store.listGrants(dora.id), store.getUser(dora.id)]), before);
+      assert.equal((await login(server, 'dora')).status, 303, 'the password is unchanged');
+
+      const { browser: admin } = await login(server, 'root');
+      assert.equal((await admin.request('/account')).status, 200);
+    } finally {
+      store.close();
+    }
+  });
+
   test('an empty database is never claimed without a code, whatever emptied it', async () => {
     const server = await start('empty.db', { MCP_IMAP_ALLOW_REGISTRATION: 'true' });
     // Open registration does not hand out the administrator account.
