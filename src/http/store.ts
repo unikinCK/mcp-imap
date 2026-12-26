@@ -13,6 +13,8 @@ export interface User {
   role: UserRole;
   /** Web UI language chosen by the user: '' (automatic), 'en' or 'fr'. */
   lang: string;
+  /** An inactive user can neither sign in nor use existing connections. */
+  active: boolean;
   created_at: number;
 }
 
@@ -56,7 +58,24 @@ export interface TokenRecord {
   expiresAt: number;
 }
 
+/** Complete state of a user as set by `mcp-imap manage`. */
+export interface ManagedUserState {
+  username: string;
+  /** Omitted: the stored password stays. */
+  password?: string;
+  active: boolean;
+  accounts: { name: string; settings: MailAccountSettings }[];
+}
+
 export const MIN_PASSWORD_LENGTH = 10;
+
+function validUsername(username: string): string {
+  const name = username.trim();
+  if (!/^[A-Za-z0-9._@+-]{2,100}$/.test(name)) {
+    throw new Error('Username must be 2-100 characters: letters, digits and . _ @ + -');
+  }
+  return name;
+}
 
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -67,6 +86,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')),
   lang TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS settings (
@@ -139,6 +159,9 @@ export class Store {
     if (!columns.includes('lang')) {
       this.db.exec("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT ''");
     }
+    if (!columns.includes('active')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
+    }
     if (secretKey) this.box = new SecretBox(secretKey);
   }
 
@@ -177,15 +200,13 @@ export class Store {
       username: String(row.username),
       role: row.role === 'admin' ? 'admin' : 'user',
       lang: String(row.lang),
+      active: Number(row.active) !== 0,
       created_at: Number(row.created_at),
     };
   }
 
   async createUser(username: string, password: string, role: UserRole = 'user'): Promise<User> {
-    const name = username.trim();
-    if (!/^[A-Za-z0-9._@+-]{2,100}$/.test(name)) {
-      throw new Error('Username must be 2-100 characters: letters, digits and . _ @ + -');
-    }
+    const name = validUsername(username);
     if (password.length < MIN_PASSWORD_LENGTH) {
       throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
     }
@@ -230,14 +251,16 @@ export class Store {
     return Number((this.db.prepare('SELECT COUNT(*) AS n FROM users').get() as Row).n);
   }
 
+  /** Administrators who can sign in. */
   countAdmins(): number {
-    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get() as Row).n);
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1").get() as Row).n);
   }
 
   setUserRole(userId: number, role: UserRole): void {
     const user = this.getUser(userId);
     if (!user) throw new Error('User not found.');
-    if (user.role === 'admin' && role !== 'admin' && this.countAdmins() === 1) {
+    if (role === 'admin' && !user.active) throw new Error('A deactivated user cannot become an administrator.');
+    if (user.role === 'admin' && user.active && role !== 'admin' && this.countAdmins() === 1) {
       throw new Error('The last administrator cannot be demoted.');
     }
     this.db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, userId);
@@ -249,7 +272,8 @@ export class Store {
       | undefined;
     // Verify against a dummy hash for unknown users to keep the timing similar.
     const ok = await verifyPassword(password, row?.password_hash ?? DUMMY_HASH);
-    return row && ok ? this.getUser(row.id) : undefined;
+    const user = row && ok ? this.getUser(row.id) : undefined;
+    return user?.active ? user : undefined;
   }
 
   async setPassword(userId: number, password: string): Promise<void> {
@@ -260,9 +284,64 @@ export class Store {
     this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
   }
 
+  /**
+   * Brings a user and the mail accounts to the given state, or creates the user; all or nothing.
+   * A new password disconnects all applications and web sessions of the user.
+   */
+  async saveManagedUser(userId: number | undefined, state: ManagedUserState): Promise<number> {
+    const name = validUsername(state.username);
+    if (state.password !== undefined && state.password.length < MIN_PASSWORD_LENGTH) {
+      throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
+    }
+    if (userId === undefined && state.password === undefined) throw new Error('A new user needs a password.');
+    const hash = state.password === undefined ? undefined : await hashPassword(state.password);
+    return this.tx(() => {
+      const taken = this.findUser(name);
+      if (taken && taken.id !== userId) throw new Error(`User "${name}" already exists.`);
+      let id = userId;
+      if (id === undefined) {
+        // The first user becomes the administrator, and administrators are not managed this way.
+        if (this.countUsers() === 0) throw new Error('Create the administrator first.');
+        const result = this.db
+          .prepare("INSERT INTO users (username, password_hash, role, active, created_at) VALUES (?, ?, 'user', ?, ?)")
+          .run(name, hash!, state.active ? 1 : 0, now());
+        id = Number(result.lastInsertRowid);
+      } else {
+        const result = this.db
+          // The user may have become an administrator while the mail passwords were checked.
+          .prepare("UPDATE users SET username = ?, active = ? WHERE id = ? AND role = 'user'")
+          .run(name, state.active ? 1 : 0, id);
+        if (result.changes === 0) throw new Error('User not found.');
+        if (hash) {
+          this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, id);
+          this.disconnectUser(id);
+        }
+      }
+      const kept = state.accounts.map((a) => a.name);
+      const existing = this.listMailAccounts(id);
+      for (const account of existing) if (!kept.includes(account.name)) this.deleteMailAccount(id, account.id);
+      for (const account of state.accounts) {
+        this.saveMailAccount(id, existing.find((e) => e.name === account.name)?.id, account.name, account.settings);
+      }
+      return id;
+    });
+  }
+
+  setUsersActive(userIds: number[], active: boolean): void {
+    this.tx(() => {
+      for (const id of userIds) this.db.prepare("UPDATE users SET active = ? WHERE id = ? AND role = 'user'").run(active ? 1 : 0, id);
+    });
+  }
+
+  deleteUsers(userIds: number[]): void {
+    this.tx(() => {
+      for (const id of userIds) this.deleteUser(id);
+    });
+  }
+
   deleteUser(userId: number): void {
     const user = this.getUser(userId);
-    if (user?.role === 'admin' && this.countAdmins() === 1) {
+    if (user?.role === 'admin' && user.active && this.countAdmins() === 1) {
       throw new Error('The last administrator cannot be deleted.');
     }
     this.db.prepare('DELETE FROM users WHERE id = ?').run(userId);
@@ -428,6 +507,7 @@ export class Store {
     const row = this.db
       .prepare(
         `SELECT g.*, t.expires_at AS token_expires_at FROM tokens t JOIN grants g ON g.id = t.grant_id
+         JOIN users u ON u.id = g.user_id AND u.active = 1
          WHERE t.token_hash = ? AND t.kind = ? AND t.expires_at >= ?`,
       )
       .get(hashToken(token), kind, now()) as Row | undefined;
@@ -477,10 +557,18 @@ export class Store {
 
   /** Disconnects all applications of a user, including connections that are just being authorized. */
   deleteGrantsOfUser(userId: number): void {
-    this.tx(() => {
-      this.db.prepare('DELETE FROM grants WHERE user_id = ?').run(userId);
-      this.db.prepare("DELETE FROM auth_codes WHERE json_extract(data, '$.userId') = ?").run(userId);
-    });
+    this.tx(() => this.deleteGrantRows(userId));
+  }
+
+  private deleteGrantRows(userId: number): void {
+    this.db.prepare('DELETE FROM grants WHERE user_id = ?').run(userId);
+    this.db.prepare("DELETE FROM auth_codes WHERE json_extract(data, '$.userId') = ?").run(userId);
+  }
+
+  /** Part of a surrounding transaction: ends all connections and web sessions of a user. */
+  private disconnectUser(userId: number): void {
+    this.deleteGrantRows(userId);
+    this.deleteSessionsOfUser(userId);
   }
 
   // ---- web sessions ------------------------------------------------------------------------
@@ -497,7 +585,8 @@ export class Store {
     const row = this.db
       .prepare('SELECT user_id FROM web_sessions WHERE id_hash = ? AND expires_at >= ?')
       .get(hashToken(id), now()) as { user_id: number } | undefined;
-    return row ? this.getUser(row.user_id) : undefined;
+    const user = row ? this.getUser(row.user_id) : undefined;
+    return user?.active ? user : undefined;
   }
 
   deleteSession(id: string): void {
