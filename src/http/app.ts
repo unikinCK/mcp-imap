@@ -113,7 +113,10 @@ export function createHttpApp(config: HttpConfig, store = new Store(config.dbPat
       ({ server } = createServer(serverConfig, {
         pool: poolFor(userId),
         attachmentLinker: downloadLinker(config, userId),
-        noAccountsHint: `No mail account configured. Add one at ${new URL('/account', config.publicUrl).href}`,
+        noAccountsHint:
+          config.accountSelfService || user?.role === 'admin'
+            ? `No mail account configured. Add one at ${new URL('/account', config.publicUrl).href}`
+            : 'No mail account configured. The administrator of this server manages the mail accounts.',
       }));
       // Stateless Streamable HTTP: one MCP server instance per request, scoped to the token's user and permissions.
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });

@@ -204,6 +204,7 @@ export function consentPage(
     requested: string[];
     available: string[];
     accountCount: number;
+    managed: boolean;
   },
 ): string {
   const t = opts.t;
@@ -223,7 +224,7 @@ export function consentPage(
 <p class="muted">${t('consent.redirect', { host: esc(opts.redirectHost) })}</p>
 ${
   opts.accountCount === 0
-    ? `<div class="error">${t('consent.noAccount')}</div>`
+    ? `<div class="error">${opts.managed ? esc(t('account.managed')) : t('consent.noAccount')}</div>`
     : ''
 }
 <form method="post" action="/oauth/consent">
