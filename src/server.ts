@@ -61,7 +61,10 @@ export function createServer(
   registerNoteTools(server, accounts, config);
   registerSkill(server, () => buildSkill({ config, accounts, downloadLinks: Boolean(options.attachmentLinker) }));
   // Write tools only exist if at least one mailbox may be changed.
-  if (!readOnly && accounts.list().some((a) => accounts.isWritable(a.name))) registerWriteTools(withSignatures(server, accounts), accounts, config);
+  if (!readOnly && accounts.list().some((a) => accounts.isWritable(a.name))) {
+    const { signaturesFolder } = config;
+    registerWriteTools(signaturesFolder ? withSignatures(server, accounts, signaturesFolder) : server, accounts, config);
+  }
   return { server, accounts };
 }
 

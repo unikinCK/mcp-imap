@@ -1,23 +1,21 @@
 // No message leaves the server or becomes a draft without a decision about its signature, as
-// far as the mailbox has any. This file wraps the composing tools, which stay unchanged.
+// far as the mailbox has any (MCP_IMAP_SIGNATURES_FOLDER enables this). This file wraps the composing tools, which stay unchanged.
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { z } from 'zod';
-import { resolveFolder } from './folders.js';
+import { nestedFolder, resolveFolder } from './folders.js';
 import { escapeHtml } from './forward.js';
 import { type AccountManager, ToolError } from './imap.js';
 import { analyzeStructure } from './messages.js';
 import { handler } from './tools/common.js';
 
-/** Folder below the personal namespace; each message in it is one signature. */
-const FOLDER = ['Configuration', 'Signatures'];
 const NONE = 'none';
 const TOOLS = ['save_draft', 'forward_messages', 'reply_message', 'send_email'];
 
 const NOTE =
-  ' Pass the signature of the mailbox in "signature"; the server puts it below your text. It contains the closing ' +
-  'phrase and the name, so do not write your own.';
+  ' If the mailbox has signatures, pass one in "signature"; the server puts it below your text. A signature contains the ' +
+  'closing phrase and the name, so leave them out only if you pass one, and write them as usual otherwise.';
 
 const signatureArg = z
   .string()
@@ -40,8 +38,9 @@ interface Signature {
   text: string;
 }
 
-async function loadSignatures(client: ImapFlow): Promise<Signature[]> {
-  const path = await resolveFolder(client, FOLDER.join(client.namespace?.delimiter || '.'), false);
+/** Each message in the folder is one signature. */
+async function loadSignatures(client: ImapFlow, folder: string): Promise<Signature[]> {
+  const path = await resolveFolder(client, nestedFolder(client, folder), false);
   if (!path) return [];
   const lock = await client.getMailboxLock(path, { readOnly: true });
   try {
@@ -108,12 +107,12 @@ interface Args {
   [key: string]: unknown;
 }
 
-async function sign(accounts: AccountManager, tool: string, { signature: wanted, ...args }: Args): Promise<Args> {
+async function sign(accounts: AccountManager, folder: string, tool: string, { signature: wanted, ...args }: Args): Promise<Args> {
   const forward = tool === 'forward_messages';
   // Without a body, the tool rejects the call; a signature alone must not hide that.
   if (!forward && !args.text && !args.html) return args;
   return accounts.withClient(args.account, async (client) => {
-    const signature = choose(await loadSignatures(client), wanted);
+    const signature = choose(await loadSignatures(client, folder), wanted);
     if (!signature) return args;
     const quoted = forward ? (args.mode === 'attachment' ? [] : args.uids!) : tool === 'reply_message' && args.quote ? [args.uid!] : [];
     const text = quoted.length && (await quotesHtml(client, args.mailbox!, quoted)) ? keepSpaces(signature.text) : signature.text;
@@ -127,7 +126,7 @@ async function sign(accounts: AccountManager, tool: string, { signature: wanted,
 }
 
 /** The server as registerWriteTools sees it: every composing tool gets the argument "signature". */
-export function withSignatures(server: McpServer, accounts: AccountManager): McpServer {
+export function withSignatures(server: McpServer, accounts: AccountManager, folder: string): McpServer {
   type Config = { description?: string; inputSchema?: z.ZodRawShape };
   type Callback = (args: Args, extra: unknown) => ReturnType<ReturnType<typeof handler<Args>>>;
   const register = server.registerTool.bind(server) as unknown as (name: string, config: Config, callback: Callback) => unknown;
@@ -136,7 +135,7 @@ export function withSignatures(server: McpServer, accounts: AccountManager): Mcp
       ? register(
           name,
           { ...config, description: config.description + NOTE, inputSchema: { ...config.inputSchema, signature: signatureArg } },
-          (args, extra) => handler<Args>(async (a) => callback(await sign(accounts, name, a), extra))(args),
+          (args, extra) => handler<Args>(async (a) => callback(await sign(accounts, folder, name, a), extra))(args),
         )
       : register(name, config, callback);
   return { registerTool } as unknown as McpServer;

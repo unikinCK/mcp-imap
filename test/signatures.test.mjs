@@ -72,20 +72,9 @@ const calls = () => ({
 const text = async (raw) => (await simpleParser(raw)).text.replace(/\r\n/g, '\n').trimEnd();
 
 describe('signatures', { skip: !host && 'IMAP_TEST_HOST not set' }, () => {
-  before(async () => {
-    smtp = createServer(serveSmtp);
-    await new Promise((resolve) => smtp.listen(0, '127.0.0.1', resolve));
-    imap = new ImapFlow({ host, port: Number(port), secure: false, auth: { user, pass: password }, logger: false });
-    await imap.connect();
-    const path = (...names) => names.join(imap.namespace?.delimiter || '.');
-    folder = path('Configuration', 'Signatures');
-    drafts = 'TestDrafts';
-    await imap.mailboxCreate(drafts);
-    const plain = await imap.append('INBOX', message('Frage', 'Original'));
-    const html = await imap.append('INBOX', message('Frage', '<p>Original</p>', 'text/html'));
-    uids = { plain: plain.uid, html: html.uid };
-    client = new Client({ name: 'signatures-test', version: '0.0.0' });
-    await client.connect(
+  const connect = async (extra = {}) => {
+    const connected = new Client({ name: 'signatures-test', version: '0.0.0' });
+    await connected.connect(
       new StdioClientTransport({
         command: process.execPath,
         args: [fileURLToPath(new URL('../dist/index.js', import.meta.url)), '--read-write'],
@@ -101,10 +90,27 @@ describe('signatures', { skip: !host && 'IMAP_TEST_HOST not set' }, () => {
           SMTP_SECURE: 'false',
           SMTP_FROM: 'max@example.com',
           MCP_IMAP_LOG_FOLDER: 'off',
+          ...extra,
         },
         stderr: 'ignore',
       }),
     );
+    return connected;
+  };
+
+  before(async () => {
+    smtp = createServer(serveSmtp);
+    await new Promise((resolve) => smtp.listen(0, '127.0.0.1', resolve));
+    imap = new ImapFlow({ host, port: Number(port), secure: false, auth: { user, pass: password }, logger: false });
+    await imap.connect();
+    const path = (...names) => names.join(imap.namespace?.delimiter || '.');
+    folder = path('Configuration', 'Signatures');
+    drafts = 'TestDrafts';
+    await imap.mailboxCreate(drafts);
+    const plain = await imap.append('INBOX', message('Frage', 'Original'));
+    const html = await imap.append('INBOX', message('Frage', '<p>Original</p>', 'text/html'));
+    uids = { plain: plain.uid, html: html.uid };
+    client = await connect({ MCP_IMAP_SIGNATURES_FOLDER: 'Configuration/Signatures' });
   });
 
   beforeEach(async () => {
@@ -199,5 +205,43 @@ describe('signatures', { skip: !host && 'IMAP_TEST_HOST not set' }, () => {
   test('a call without a body is rejected as before', async () => {
     assert.match((await call('send_email', { to: 'x@example.com', signature: NAMES[0] })).error, /text or html/);
     assert.equal(sent.length, 0);
+  });
+
+  test('the tools cannot change the signatures', async () => {
+    const delimiter = imap.namespace?.delimiter || '.';
+    const other = `Other${delimiter}Signatures`;
+    await imap.mailboxCreate(other);
+    const before = (await messages(folder)).length;
+    const draft = { to: 'x@example.com', subject: 'Planted', text: 'Hallo', signature: 'none' };
+    for (const [name, args] of [
+      ['save_draft', { ...draft, drafts_mailbox: folder }],
+      ['save_draft', { ...draft, drafts_mailbox: folder.toUpperCase() }],
+      ['save_draft', { ...draft, drafts_mailbox: `${folder}${delimiter}` }],
+      ['copy_messages', { uids: [uids.plain], destination: folder }],
+      ['move_messages', { uids: [uids.plain], destination: folder }],
+      ['delete_messages', { mailbox: folder, uids: [1], permanent: true }],
+      ['delete_mailbox', { path: folder }],
+      ['delete_mailbox', { path: 'Configuration' }],
+      ['rename_mailbox', { path: folder, new_path: 'Elsewhere' }],
+      ['rename_mailbox', { path: 'Configuration', new_path: 'Elsewhere' }],
+      ['rename_mailbox', { path: 'Other', new_path: 'Configuration' }],
+    ]) assert.match((await call(name, args)).error ?? '', /signatures of the mailbox/, `${name} ${JSON.stringify(args)}`);
+    assert.equal((await messages(folder)).length, before);
+  });
+
+  test('without the setting nothing changes, even if the folder exists', async () => {
+    const plain = await connect();
+    try {
+      const { tools } = await plain.listTools();
+      for (const tool of tools.filter((t) => TOOLS.includes(t.name))) {
+        assert.equal(tool.inputSchema.properties.signature, undefined, tool.name);
+        assert.doesNotMatch(tool.description, /signature/i, tool.name);
+      }
+      const result = await plain.callTool({ name: 'send_email', arguments: { to: 'x@example.com', subject: 's', text: 'Hallo' } });
+      assert.ok(!result.isError, result.content[0].text);
+      assert.equal(await text(sent.at(-1)), 'Hallo');
+    } finally {
+      await plain.close();
+    }
   });
 });

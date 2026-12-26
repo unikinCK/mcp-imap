@@ -314,7 +314,7 @@ async function verifiedMove(client: ImapFlow, from: string, uids: number[], to: 
 }
 
 export function registerWriteTools(server: McpServer, accounts: AccountManager, config: ServerConfig): void {
-  const audit = new AuditLog(config.logFolder, config.actor ?? 'unknown client', config.notesFolder);
+  const audit = new AuditLog(config.logFolder, config.actor ?? 'unknown client', config.notesFolder, config.signaturesFolder);
   const logNote = audit.enabled ? ` Every change is recorded in the "${audit.folder}" folder.` : '';
 
   server.registerTool(
@@ -473,7 +473,7 @@ export function registerWriteTools(server: McpServer, accounts: AccountManager, 
       accounts.assertWritable(account);
       if (path.toUpperCase() === 'INBOX') throw new ToolError('INBOX cannot be renamed.');
       return accounts.withClient(account, async (client, acc) => {
-        audit.assertNotProtected(client, path, new_path);
+        audit.assertTreeNotProtected(client, path, new_path);
         const result = await client.mailboxRename(path, new_path);
         const log = await audit.write(client, acc, {
           action: 'rename_mailbox',
@@ -871,7 +871,7 @@ function registerDeleteTools(server: McpServer, accounts: AccountManager, audit:
       accounts.assertCanDelete(account);
       if (path.toUpperCase() === 'INBOX') throw new ToolError('INBOX cannot be deleted.');
       return accounts.withClient(account, async (client, acc) => {
-        audit.assertNotProtected(client, path);
+        audit.assertTreeNotProtected(client, path);
         const status = await client.status(path, { messages: true }).catch(() => false as const);
         const result = await client.mailboxDelete(path);
         const log = await audit.write(client, acc, {

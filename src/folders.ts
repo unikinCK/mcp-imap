@@ -9,6 +9,18 @@ export function folderCandidates(client: ImapFlow, folder: string | undefined): 
   return names;
 }
 
+/** A configured folder with "/" between nested names, written with the delimiter of the server. */
+export function nestedFolder(client: ImapFlow, folder: string): string {
+  return folder.split('/').filter(Boolean).join(client.namespace?.delimiter || '/');
+}
+
+/** True if the folder lies below the path, so that renaming or deleting the path would affect it. */
+export function isBelow(client: ImapFlow, folder: string, path: string): boolean {
+  const delimiter = client.namespace?.delimiter || '/';
+  const parent = `${path.toLowerCase()}${path.endsWith(delimiter) ? '' : delimiter}`;
+  return folderCandidates(client, folder).some((candidate) => candidate.startsWith(parent));
+}
+
 export function isFolder(client: ImapFlow, folder: string | undefined, path: string | undefined): boolean {
   return Boolean(path) && folderCandidates(client, folder).includes(path!.toLowerCase());
 }
