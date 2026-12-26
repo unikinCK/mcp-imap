@@ -321,7 +321,9 @@ mcp-imap manage < request.json
 
 - `save` sets the complete state: accounts that are not listed are removed. Without `user` it creates a new user; a different `username` renames.
 - A password you leave out stays as it is, as long as the mailbox and its servers stay the same. New mail passwords are checked against the IMAP server first; if one is refused, nothing is saved.
+- `smtp` signs in with the IMAP user and password. A separate SMTP login set in the web UI stays as long as the mailbox and its servers stay the same, and so does a certificate check that was turned off for a server.
 - A new user password disconnects all applications and signs the user out. A deactivated user can neither sign in nor use existing connections.
+- A deactivated user cannot become an administrator. The admin area and `mcp-imap user list` show who is deactivated.
 - Administrators cannot be changed this way, and no response contains a stored password.
 
 ### What is stored

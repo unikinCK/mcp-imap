@@ -85,7 +85,7 @@ export async function userCommand(args: string[], env: NodeJS.ProcessEnv = proce
       }
       case 'list':
         for (const user of store.listUsers()) {
-          process.stdout.write(`${user.username}\t${user.role}\t${new Date(user.created_at * 1000).toISOString()}\n`);
+          process.stdout.write(`${user.username}\t${user.role}\t${new Date(user.created_at * 1000).toISOString()}${user.active ? '' : '\tdeactivated'}\n`);
         }
         break;
       default:

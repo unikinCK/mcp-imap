@@ -84,6 +84,58 @@ describe('manage', () => {
     assert.equal((await save({ user: 'bob', password: undefined, accounts: [known('one')] })).error.code, 'account_password_required');
   });
 
+  test('keeps a separate SMTP login and the certificate setting of the same servers', async () => {
+    await save();
+    const [stored] = store.listMailAccounts(bob().id);
+    const { imap, smtp } = stored.settings;
+    store.saveMailAccount(bob().id, stored.id, 'one', {
+      ...stored.settings,
+      imap: { ...imap, tlsRejectUnauthorized: false },
+      smtp: { ...smtp, user: 'relay', password: 'relay-secret', tlsRejectUnauthorized: false },
+    });
+    const current = () => store.listMailAccounts(bob().id)[0].settings;
+    const login = () => [current().smtp.user, current().smtp.password];
+
+    await save({ user: 'bob', password: undefined, accounts: [known('one', { access: 'read' })] });
+    assert.equal(current().access, 'read');
+    assert.deepEqual(login(), ['relay', 'relay-secret']);
+    assert.deepEqual([current().imap.tlsRejectUnauthorized, current().smtp.tlsRejectUnauthorized], [false, false]);
+
+    // A new IMAP password must not reach the other login either.
+    await save({ user: 'bob', password: undefined, accounts: [account('one', {}, { password: 'renewed' })] });
+    assert.equal(current().imap.password, 'renewed');
+    assert.deepEqual(login(), ['relay', 'relay-secret']);
+
+    // Another server gets neither the stored login nor the relaxed certificate check.
+    await save({ user: 'bob', password: undefined, accounts: [account('one', { smtp: { ...account('one').smtp, host: 'smtp.example.net' } })] });
+    assert.deepEqual(login(), ['one@example.com', 'secret-one']);
+    assert.deepEqual([current().imap.tlsRejectUnauthorized, current().smtp.tlsRejectUnauthorized], [false, true]);
+
+    // Without a separate login, SMTP follows a new IMAP password.
+    await save({ user: 'bob', password: undefined, accounts: [account('one', { smtp: { ...account('one').smtp, host: 'smtp.example.net' } }, { password: 'renewed' })] });
+    assert.deepEqual(login(), ['one@example.com', 'renewed']);
+  });
+
+  test('a deactivated user cannot become an administrator', async () => {
+    await save();
+    const { id } = bob();
+    await manage(store, { action: 'deactivate', users: ['bob'] });
+    assert.throws(() => store.setUserRole(id, 'admin'), /deactivated user cannot become/);
+    await manage(store, { action: 'activate', users: ['bob'] });
+    store.setUserRole(id, 'admin');
+    assert.equal(store.countAdmins(), 2);
+    store.setUsersActive([id], false);
+    assert.equal(bob().active, true);
+  });
+
+  test('a user who becomes administrator during the check is not changed', async () => {
+    await save();
+    const result = await save({ user: 'bob', active: false }, async () => store.setUserRole(bob().id, 'admin'));
+    assert.equal(result.ok, false);
+    assert.equal(bob().active, true);
+    assert.ok(await store.authenticate('bob', 'bobs password'));
+  });
+
   test('saves nothing if one password is refused or cannot be checked', async () => {
     await save();
     const before = JSON.stringify(store.listMailAccounts(bob().id));

@@ -148,11 +148,12 @@ export function adminPage(
     .map((u) => {
       const self = u.id === currentUserId;
       const isAdmin = u.role === 'admin';
-      const roleForm = `<form method="post" action="/admin/users/${u.id}/role" class="inline">${csrf}<input type="hidden" name="role" value="${isAdmin ? 'user' : 'admin'}"><button class="secondary" type="submit">${esc(t(isAdmin ? 'admin.makeUser' : 'admin.makeAdmin'))}</button></form>`;
+      // A deactivated user cannot become an administrator.
+      const roleForm = !u.active && !isAdmin ? '' : `<form method="post" action="/admin/users/${u.id}/role" class="inline">${csrf}<input type="hidden" name="role" value="${isAdmin ? 'user' : 'admin'}"><button class="secondary" type="submit">${esc(t(isAdmin ? 'admin.makeUser' : 'admin.makeAdmin'))}</button></form>`;
       const deleteForm = self
         ? ''
         : `<form method="post" action="/admin/users/${u.id}/delete" class="inline">${csrf}<button class="danger" type="submit">${esc(t('btn.delete'))}</button></form>`;
-      return `<tr><td><strong>${esc(u.username)}</strong>${self ? ` ${esc(t('admin.you'))}` : ''}<br><span class="muted">${esc(t(`role.${u.role}`))}</span></td>
+      return `<tr><td><strong>${esc(u.username)}</strong>${self ? ` ${esc(t('admin.you'))}` : ''}<br><span class="muted">${esc(t(`role.${u.role}`))}${u.active ? '' : ` · ${esc(t('admin.inactive'))}`}</span></td>
 <td>${u.accounts}</td><td><span class="muted">${date(u.created_at)}</span></td>
 <td class="row-actions">${roleForm} ${deleteForm}</td></tr>`;
     })

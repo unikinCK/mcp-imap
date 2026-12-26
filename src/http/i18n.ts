@@ -182,6 +182,7 @@ const en: Record<string, string> = {
   'admin.colUser': 'User / role',
   'admin.colCreated': 'Created',
   'admin.you': '(you)',
+  'admin.inactive': 'deactivated',
   'admin.makeAdmin': 'Make administrator',
   'admin.makeUser': 'Make regular user',
   'admin.roleHint':
@@ -200,6 +201,7 @@ const en: Record<string, string> = {
 
   'err.lastAdminDemote': 'The last administrator cannot be demoted.',
   'err.lastAdminDelete': 'The last administrator cannot be deleted.',
+  'err.inactiveAdmin': 'A deactivated user cannot become an administrator.',
   'err.deleteSelf': 'You cannot delete your own account.',
   'err.userNotFound': 'User not found.',
   'err.regLocked': 'Self-registration is disabled by the server configuration.',
@@ -378,6 +380,7 @@ const fr: Record<string, string> = {
   'admin.colUser': 'Utilisateur / rôle',
   'admin.colCreated': 'Création',
   'admin.you': '(vous)',
+  'admin.inactive': 'désactivé',
   'admin.makeAdmin': 'Nommer administrateur',
   'admin.makeUser': 'Retirer le rôle d’administrateur',
   'admin.roleHint':
@@ -396,6 +399,7 @@ const fr: Record<string, string> = {
 
   'err.lastAdminDemote': 'Le dernier administrateur ne peut pas être rétrogradé.',
   'err.lastAdminDelete': 'Le dernier administrateur ne peut pas être supprimé.',
+  'err.inactiveAdmin': 'Un utilisateur désactivé ne peut pas devenir administrateur.',
   'err.deleteSelf': 'Vous ne pouvez pas supprimer votre propre compte.',
   'err.userNotFound': 'Utilisateur introuvable.',
   'err.regLocked': 'L’inscription libre est désactivée par la configuration du serveur.',
@@ -463,6 +467,7 @@ export function translateError(message: string, t: Translator): string {
     [/^An account named "(.*)" already exists\.$/, (m) => t('err.accountExists', { name: m[1] })],
     [/^The last administrator cannot be demoted\.$/, () => t('err.lastAdminDemote')],
     [/^The last administrator cannot be deleted\.$/, () => t('err.lastAdminDelete')],
+    [/^A deactivated user cannot become an administrator\.$/, () => t('err.inactiveAdmin')],
     [/^You cannot delete your own account\.$/, () => t('err.deleteSelf')],
     [/^User not found\.$/, () => t('err.userNotFound')],
     [/^Self-registration is disabled by the server configuration\.$/, () => t('err.regLocked')],

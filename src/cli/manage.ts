@@ -25,7 +25,10 @@ const accountSchema = z.strictObject({
     /** Omitted: the stored password of the account stays. */
     password: password.optional(),
   }),
-  /** Signs in with the user and password of the IMAP server. Omitted: the account cannot send. */
+  /**
+   * Signs in with the user and password of the IMAP server, unless a separate login is stored for the
+   * same mailbox and SMTP server. Omitted: the account cannot send.
+   */
   smtp: z
     .strictObject({
       host: z.string().min(1),
@@ -112,6 +115,19 @@ function sameServer(a: ServerAddress, b: ServerAddress): boolean {
   return a.host === b.host && a.port === b.port && a.secure === b.secure;
 }
 
+/** The certificate check is not part of a request: it stays as stored for the same server and is on otherwise. */
+function keptTls(stored: (ServerAddress & { tlsRejectUnauthorized: boolean }) | undefined, next: ServerAddress): boolean {
+  return stored && sameServer(stored, next) ? stored.tlsRejectUnauthorized : true;
+}
+
+/** The stored SMTP login if it differs from the IMAP login and mailbox and servers are the same. */
+function separateSmtpLogin(request: AccountRequest, previous?: MailAccountSettings): { user?: string; password?: string } | undefined {
+  const { imap, smtp } = previous ?? {};
+  if (!imap || !smtp || !request.smtp) return undefined;
+  if (imap.user !== request.imap.user || !sameServer(imap, request.imap) || !sameServer(smtp, request.smtp)) return undefined;
+  return smtp.user === imap.user && smtp.password === imap.password ? undefined : { user: smtp.user, password: smtp.password };
+}
+
 function settingsOf(request: AccountRequest, previous?: MailAccountSettings): MailAccountSettings {
   // A stored password belongs to one mailbox and goes to no server it was not entered for.
   const same =
@@ -124,17 +140,18 @@ function settingsOf(request: AccountRequest, previous?: MailAccountSettings): Ma
     throw new ManageError('account_password_required', `Mail account "${request.name}" needs a password.`, request.name);
   }
   const { host, user, secure } = request.imap;
+  // A login of its own for the SMTP server (set in the web UI) stays; the IMAP password must not go there instead.
+  const smtpLogin = separateSmtpLogin(request, previous) ?? { user, password: secret };
   return {
     access: request.access as MailAccountSettings['access'],
-    imap: { host, port: request.imap.port, secure, user, password: secret, tlsRejectUnauthorized: true },
+    imap: { host, port: request.imap.port, secure, user, password: secret, tlsRejectUnauthorized: keptTls(previous?.imap, request.imap) },
     smtp: request.smtp && {
       host: request.smtp.host,
       port: request.smtp.port,
       secure: request.smtp.secure,
-      user,
-      password: secret,
+      ...smtpLogin,
       from: request.smtp.from,
-      tlsRejectUnauthorized: true,
+      tlsRejectUnauthorized: keptTls(previous?.smtp, request.smtp),
       saveToSent: request.smtp.save_to_sent,
     },
   };

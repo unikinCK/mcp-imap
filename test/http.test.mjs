@@ -770,6 +770,30 @@ describe('http server first-run setup and administration', () => {
     }
   });
 
+  test('admin area: a deactivated user is marked and cannot become an administrator', async () => {
+    const server = await start('inactive.db');
+    server.cli('add', 'root');
+    server.cli('add', 'dora');
+    const store = new Store(join(dataDir, 'inactive.db'), env.MCP_IMAP_SECRET_KEY);
+    try {
+      const { id } = store.findUser('dora');
+      const { browser } = await login(server, 'root');
+      const admin = async () => (await browser.request('/admin')).text();
+      assert.doesNotMatch(await admin(), /deactivated/);
+      store.setUsersActive([id], false);
+      const html = await admin();
+      assert.match(html, /deactivated/);
+      assert.ok(!html.includes(`/admin/users/${id}/role`));
+      assert.match(server.cli('list'), /^dora\tuser\t\S+\tdeactivated$/m);
+      const res = await post(browser, `/admin/users/${id}/role`, { role: 'admin' });
+      assert.equal(res.status, 400);
+      assert.match(await res.text(), /deactivated user cannot become an administrator/);
+      assert.equal(store.findUser('dora').role, 'user');
+    } finally {
+      store.close();
+    }
+  });
+
   test('an empty database is never claimed without a code, whatever emptied it', async () => {
     const server = await start('empty.db', { MCP_IMAP_ALLOW_REGISTRATION: 'true' });
     // Open registration does not hand out the administrator account.

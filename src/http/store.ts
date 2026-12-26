@@ -251,14 +251,16 @@ export class Store {
     return Number((this.db.prepare('SELECT COUNT(*) AS n FROM users').get() as Row).n);
   }
 
+  /** Administrators who can sign in. */
   countAdmins(): number {
-    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get() as Row).n);
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1").get() as Row).n);
   }
 
   setUserRole(userId: number, role: UserRole): void {
     const user = this.getUser(userId);
     if (!user) throw new Error('User not found.');
-    if (user.role === 'admin' && role !== 'admin' && this.countAdmins() === 1) {
+    if (role === 'admin' && !user.active) throw new Error('A deactivated user cannot become an administrator.');
+    if (user.role === 'admin' && user.active && role !== 'admin' && this.countAdmins() === 1) {
       throw new Error('The last administrator cannot be demoted.');
     }
     this.db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, userId);
@@ -306,7 +308,8 @@ export class Store {
         id = Number(result.lastInsertRowid);
       } else {
         const result = this.db
-          .prepare('UPDATE users SET username = ?, active = ? WHERE id = ?')
+          // The user may have become an administrator while the mail passwords were checked.
+          .prepare("UPDATE users SET username = ?, active = ? WHERE id = ? AND role = 'user'")
           .run(name, state.active ? 1 : 0, id);
         if (result.changes === 0) throw new Error('User not found.');
         if (hash) {
@@ -326,7 +329,7 @@ export class Store {
 
   setUsersActive(userIds: number[], active: boolean): void {
     this.tx(() => {
-      for (const id of userIds) this.db.prepare('UPDATE users SET active = ? WHERE id = ?').run(active ? 1 : 0, id);
+      for (const id of userIds) this.db.prepare("UPDATE users SET active = ? WHERE id = ? AND role = 'user'").run(active ? 1 : 0, id);
     });
   }
 
@@ -338,7 +341,7 @@ export class Store {
 
   deleteUser(userId: number): void {
     const user = this.getUser(userId);
-    if (user?.role === 'admin' && this.countAdmins() === 1) {
+    if (user?.role === 'admin' && user.active && this.countAdmins() === 1) {
       throw new Error('The last administrator cannot be deleted.');
     }
     this.db.prepare('DELETE FROM users WHERE id = ?').run(userId);
