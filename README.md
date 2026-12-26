@@ -293,6 +293,39 @@ mcp-imap user list
 
 The commands use `MCP_IMAP_DB`; they do not need the secret key.
 
+Another program on the same machine, such as your own administration, can manage users together with their mail accounts. `mcp-imap manage` reads one JSON request from stdin and prints one JSON response; it takes no arguments, so a `sudo` rule can allow exactly this command. It needs `MCP_IMAP_DB` and `MCP_IMAP_SECRET_KEY`.
+
+```bash
+echo '{"action":"list"}' | mcp-imap manage
+echo '{"action":"deactivate","users":["alice"]}' | mcp-imap manage     # also: activate, delete
+mcp-imap manage < request.json
+```
+
+```json
+{
+  "action": "save",
+  "user": "alice",
+  "username": "alice",
+  "password": "only to set a new one",
+  "active": true,
+  "accounts": [
+    {
+      "name": "work",
+      "access": "organize-send",
+      "imap": { "host": "imap.example.com", "user": "alice@example.com", "password": "only to set a new one" },
+      "smtp": { "host": "smtp.example.com", "from": "Alice <alice@example.com>" }
+    }
+  ]
+}
+```
+
+- `save` sets the complete state: accounts that are not listed are removed. Without `user` it creates a new user; a different `username` renames.
+- A password you leave out stays as it is, as long as the mailbox and its servers stay the same. New mail passwords are checked against the IMAP server first; if one is refused, nothing is saved.
+- `smtp` signs in with the IMAP user and password. A separate SMTP login set in the web UI stays as long as the mailbox and its servers stay the same, and so does a certificate check that was turned off for a server.
+- A new user password disconnects all applications and signs the user out. A deactivated user can neither sign in nor use existing connections.
+- A deactivated user cannot become an administrator. The admin area and `mcp-imap user list` show who is deactivated.
+- Administrators cannot be changed this way, and no response contains a stored password.
+
 ### What is stored
 
 | Data | Storage |

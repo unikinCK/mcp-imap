@@ -87,7 +87,7 @@ export function downloadRouter(options: {
   router.get(['/attachments/:token', '/attachments/:token/:name'], cors({ origin: true }), limiter, async (req, res) => {
     const payload = verifyDownloadToken(String(req.params.token), config.secretKey);
     const notFound = () => res.status(404).type('text/plain').send('Link expired or invalid. Request a new one with get_attachment.\n');
-    if (!payload || !store.getUser(payload.u)) return notFound();
+    if (!payload || !store.getUser(payload.u)?.active) return notFound();
     const accounts = store.accountConfigs(payload.u);
     const account = accounts.find((a) => a.name === payload.a);
     if (!account) return notFound();

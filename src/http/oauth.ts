@@ -133,7 +133,7 @@ export class ImapOAuthProvider implements OAuthServerProvider {
     if (!code || code.clientId !== client.client_id) throw new InvalidGrantError('Invalid authorization code');
     if (redirectUri && redirectUri !== code.redirectUri) throw new InvalidGrantError('redirect_uri does not match');
     if (resource && !sameUrl(resource.href, code.resource)) throw new InvalidTargetError('resource does not match');
-    if (!this.store.getUser(code.userId)) throw new InvalidGrantError('User no longer exists');
+    if (!this.store.getUser(code.userId)?.active) throw new InvalidGrantError('User no longer exists');
 
     const grantId = this.store.createGrant(code.userId, client.client_id, code.scopes, code.resource);
     return this.tokens(grantId, code.scopes);

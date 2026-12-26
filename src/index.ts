@@ -44,6 +44,10 @@ async function main(): Promise<void> {
     const { userCommand } = await import('./cli/users.js');
     return userCommand(rest);
   }
+  if (command === 'manage') {
+    const { manageCommand } = await import('./cli/manage.js');
+    return manageCommand(rest);
+  }
   const options = command === 'serve' || command === 'stdio' ? rest : argv;
   if (parseArgs(options).help) {
     process.stdout.write(helpText());
