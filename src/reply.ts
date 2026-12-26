@@ -3,11 +3,12 @@ import addressparser from 'nodemailer/lib/addressparser/index.js';
 import type { AccountConfig } from './config.js';
 import { bodyOf, escapeHtml, originalText, type ForwardSource } from './forward.js';
 import { formatAddress, htmlToPlain } from './messages.js';
+import { type AnsweredMessage, isOwnMessage, listedSenders } from './senders.js';
 
 export type QuoteLanguage = 'en' | 'de';
 
 /** All addresses that belong to the account, so that "reply all" does not include ourselves. */
-export function ownAddresses(account: AccountConfig): Set<string> {
+export function ownAddresses(account: AccountConfig, answered: AnsweredMessage): Set<string> {
   const own = new Set<string>();
   const add = (value?: string) => {
     if (!value) return;
@@ -17,7 +18,8 @@ export function ownAddresses(account: AccountConfig): Set<string> {
   };
   add(account.imap.user);
   add(account.smtp?.user);
-  add(account.smtp?.from);
+  for (const sender of listedSenders(account)) own.add(sender.address.toLowerCase());
+  if (isOwnMessage(account, answered)) own.add(answered.from![0]!.address!.toLowerCase());
   return own;
 }
 
@@ -27,9 +29,10 @@ function isOwn(a: MessageAddressObject, own: Set<string>): boolean {
 
 /**
  * Determines recipients like common mail clients: reply to Reply-To (or From); when replying to
- * our own message, reply to its original recipients; "reply all" adds To and Cc without ourselves.
+ * our own message, reply to its original recipients; "reply all" adds To and Cc without ourselves
+ * and without the address the reply is sent from.
  */
-export function replyRecipients(env: MessageEnvelopeObject, own: Set<string>, replyAll: boolean): { to: string[]; cc: string[] } {
+export function replyRecipients(env: MessageEnvelopeObject, own: Set<string>, replyAll: boolean, sender?: string): { to: string[]; cc: string[] } {
   const from = env.from ?? [];
   const fromSelf = from.length > 0 && from.every((a) => isOwn(a, own));
   const primary = fromSelf ? (env.to ?? []) : env.replyTo?.length ? env.replyTo : from;
@@ -42,7 +45,7 @@ export function replyRecipients(env: MessageEnvelopeObject, own: Set<string>, re
       return true;
     });
   const to = unique(primary);
-  const cc = replyAll ? unique([...(fromSelf ? [] : (env.to ?? [])), ...(env.cc ?? [])]).filter((a) => !isOwn(a, own)) : [];
+  const cc = replyAll ? unique([...(fromSelf ? [] : (env.to ?? [])), ...(env.cc ?? [])]).filter((a) => !isOwn(a, own) && a.address?.toLowerCase() !== sender?.toLowerCase()) : [];
   return { to: to.map(formatAddress), cc: cc.map(formatAddress) };
 }
 

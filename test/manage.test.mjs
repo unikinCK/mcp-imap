@@ -223,6 +223,51 @@ describe('manage', () => {
     assert.equal((await manage(empty, request(), accept)).ok, false);
     assert.equal(empty.countUsers(), 0);
   });
+
+  test('keeps and changes the senders of an account', async () => {
+    const senders = ['Shop <shop@example.com>'];
+    const smtp = { host: 'smtp.example.com', from: 'one@example.com' };
+    const stored = (n = 0) => store.listMailAccounts(bob().id)[n].settings;
+    await save({ accounts: [account('one', { smtp: { ...smtp, senders, sender_domains: ['catch.example'] } }), account('two')] });
+    const token = connect();
+    const listed = (await manage(store, { action: 'list' })).users[0].accounts;
+    assert.deepEqual([listed[0].smtp.senders, listed[0].smtp.sender_domains], [senders, ['catch.example']]);
+    assert.ok(!('senders' in JSON.parse(JSON.stringify(listed[1].smtp))));
+
+    assert.deepEqual(await save({ user: 'bob', password: undefined, accounts: [known('one', { smtp }), known('two')] }), { ok: true });
+    assert.deepEqual([stored().smtp.senders, stored().smtp.senderDomains], [senders, ['catch.example']]);
+
+    // A separate SMTP login and its certificate setting are none of the senders' business.
+    const [one] = store.listMailAccounts(bob().id);
+    const relay = { user: 'relay', password: 'relay-secret', tlsRejectUnauthorized: false };
+    store.saveMailAccount(bob().id, one.id, 'one', { ...one.settings, smtp: { ...one.settings.smtp, ...relay } });
+    assert.deepEqual(await save({ user: 'bob', password: undefined, accounts: [known('one', { smtp }), known('two')] }), { ok: true });
+    assert.deepEqual([stored().smtp.user, stored().smtp.senders], ['relay', senders]);
+
+    const before = [stored(0), stored(1)];
+    const change = (name, extra) => ({ name, from: 'New <new@example.com>', senders: [], sender_domains: ['b.example'], ...extra });
+    assert.deepEqual(await manage(store, { action: 'set_senders', user: 'bob', accounts: [change('one'), change('gone')] }), { ok: true });
+    assert.deepEqual(stored(0), { ...before[0], smtp: { ...before[0].smtp, from: 'New <new@example.com>', senders: [], senderDomains: ['b.example'] } });
+    assert.deepEqual(stored(1), before[1]);
+    assert.equal(store.listMailAccounts(bob().id).length, 2);
+    assert.ok(store.findToken(token, 'access'));
+
+    const refused = async (request) => (await manage(store, { action: 'set_senders', user: 'bob', accounts: [change('one')], ...request })).error.code;
+    assert.equal(await refused({ user: 'root' }), 'user_protected');
+    assert.equal(await refused({ user: 'nobody' }), 'user_not_found');
+    assert.equal(await refused({ accounts: [change('one', { senders: ['nobody'] })] }), 'invalid_request');
+    assert.equal(await refused({ accounts: [change('one', { sender_domains: ['a@b.example'] })] }), 'invalid_request');
+    assert.deepEqual(stored(0).smtp.senderDomains, ['b.example']);
+
+    assert.equal(await refused({ accounts: [change('one', { from: 'nobody' })] }), 'invalid_request');
+
+    // Another mailbox or server under the same account name does not inherit the senders.
+    await save({ user: 'bob', password: undefined, accounts: [account('one', { smtp }, { host: 'other.example.com' })] });
+    assert.equal(stored().smtp.senderDomains, undefined);
+    await manage(store, { action: 'set_senders', user: 'bob', accounts: [change('one')] });
+    await save({ user: 'bob', password: undefined, accounts: [account('one', { smtp }, { user: 'other@example.com', host: 'other.example.com' })] });
+    assert.equal(stored().smtp.senderDomains, undefined);
+  });
 });
 
 describe('manage command', () => {

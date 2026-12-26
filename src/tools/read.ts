@@ -72,7 +72,8 @@ export function registerReadTools(
     'list_accounts',
     {
       title: 'List accounts',
-      description: 'Lists the configured IMAP accounts and whether they can be modified in the current server mode.',
+      description: 'Lists the configured IMAP accounts, whether they can be modified in the current server mode, and the senders they may ' +
+        'use: "defaultSender", further "senders" and any address below one of the "senderDomains".',
       inputSchema: {},
       annotations: READ_ONLY,
     },
@@ -89,6 +90,11 @@ export function registerReadTools(
           writable: accounts.isWritable(a.name),
           canDelete: accounts.canDelete(a.name),
           canSend: accounts.canSend(a.name),
+          ...(accounts.isWritable(a.name) && {
+            defaultSender: a.smtp?.from ?? a.imap.user,
+            senders: a.smtp?.senders,
+            senderDomains: a.smtp?.senderDomains,
+          }),
         })),
       }),
     ),

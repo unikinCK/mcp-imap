@@ -1,7 +1,8 @@
 import { ImapFlow } from 'imapflow';
 import { z } from 'zod';
 import { ACCESS_LEVELS, ConfigError, type ImapSettings } from '../config.js';
-import { type MailAccountSettings, Store, type User } from '../http/store.js';
+import { type MailAccountSettings, sameMailbox, sameServer, type ServerAddress, Store, type User } from '../http/store.js';
+import { parseSender } from '../senders.js';
 
 /**
  * `mcp-imap manage`: lets another program on the same machine manage users and their mail accounts.
@@ -13,6 +14,9 @@ import { type MailAccountSettings, Store, type User } from '../http/store.js';
 const name = z.string().regex(/^[A-Za-z0-9._-]{1,50}$/, 'Invalid account name.');
 const port = z.number().int().min(1).max(65535);
 const password = z.string().min(1);
+const sender = z.string().refine((value) => parseSender(value) !== undefined, 'Not a single eMail address.');
+const senders = z.array(sender).max(500);
+const senderDomains = z.array(z.string().regex(/^[^\s@]+$/, 'Not a domain.')).max(500);
 
 const accountSchema = z.strictObject({
   name,
@@ -35,6 +39,9 @@ const accountSchema = z.strictObject({
       port: port.default(465),
       secure: z.boolean().default(true),
       from: z.string().min(1),
+      /** Further senders and domains with any address. Omitted: the stored ones of the mailbox stay. */
+      senders: senders.optional(),
+      sender_domains: senderDomains.optional(),
       save_to_sent: z.boolean().default(true),
     })
     .optional(),
@@ -50,6 +57,12 @@ const requestSchema = z.discriminatedUnion('action', [
     password: password.optional(),
     active: z.boolean(),
     accounts: z.array(accountSchema).max(100),
+  }),
+  /** Changes nothing but the senders of the named accounts; accounts that are gone or cannot send are skipped. */
+  z.strictObject({
+    action: z.literal('set_senders'),
+    user: z.string().min(1),
+    accounts: z.array(z.strictObject({ name, from: sender, senders, sender_domains: senderDomains })).min(1).max(100),
   }),
   z.strictObject({ action: z.enum(['activate', 'deactivate', 'delete']), users: z.array(z.string().min(1)).min(1) }),
 ]);
@@ -109,12 +122,6 @@ function manageableUser(store: Store, username: string): User {
   return user;
 }
 
-type ServerAddress = { host: string; port: number; secure: boolean };
-
-function sameServer(a: ServerAddress, b: ServerAddress): boolean {
-  return a.host === b.host && a.port === b.port && a.secure === b.secure;
-}
-
 /** The certificate check is not part of a request: it stays as stored for the same server and is on otherwise. */
 function keptTls(stored: (ServerAddress & { tlsRejectUnauthorized: boolean }) | undefined, next: ServerAddress): boolean {
   return stored && sameServer(stored, next) ? stored.tlsRejectUnauthorized : true;
@@ -122,20 +129,15 @@ function keptTls(stored: (ServerAddress & { tlsRejectUnauthorized: boolean }) | 
 
 /** The stored SMTP login if it differs from the IMAP login and mailbox and servers are the same. */
 function separateSmtpLogin(request: AccountRequest, previous?: MailAccountSettings): { user?: string; password?: string } | undefined {
-  const { imap, smtp } = previous ?? {};
-  if (!imap || !smtp || !request.smtp) return undefined;
-  if (imap.user !== request.imap.user || !sameServer(imap, request.imap) || !sameServer(smtp, request.smtp)) return undefined;
+  if (!previous?.smtp || !request.smtp || !sameMailbox(previous, request)) return undefined;
+  const { imap, smtp } = previous;
   return smtp.user === imap.user && smtp.password === imap.password ? undefined : { user: smtp.user, password: smtp.password };
 }
 
 function settingsOf(request: AccountRequest, previous?: MailAccountSettings): MailAccountSettings {
   // A stored password belongs to one mailbox and goes to no server it was not entered for.
-  const same =
-    previous &&
-    previous.imap.user === request.imap.user &&
-    sameServer(previous.imap, request.imap) &&
-    (!request.smtp || (previous.smtp !== undefined && sameServer(previous.smtp, request.smtp)));
-  const secret = request.imap.password ?? (same ? previous.imap.password : undefined);
+  const kept = previous && sameMailbox(previous, request) ? previous : undefined;
+  const secret = request.imap.password ?? kept?.imap.password;
   if (secret === undefined) {
     throw new ManageError('account_password_required', `Mail account "${request.name}" needs a password.`, request.name);
   }
@@ -151,6 +153,8 @@ function settingsOf(request: AccountRequest, previous?: MailAccountSettings): Ma
       secure: request.smtp.secure,
       ...smtpLogin,
       from: request.smtp.from,
+      senders: request.smtp.senders ?? kept?.smtp?.senders,
+      senderDomains: request.smtp.sender_domains ?? kept?.smtp?.senderDomains,
       tlsRejectUnauthorized: keptTls(previous?.smtp, request.smtp),
       saveToSent: request.smtp.save_to_sent,
     },
@@ -204,6 +208,8 @@ function describeUser(store: Store, user: User) {
         port: settings.smtp.port,
         secure: settings.smtp.secure,
         from: settings.smtp.from,
+        ...(settings.smtp.senders && { senders: settings.smtp.senders }),
+        ...(settings.smtp.senderDomains && { sender_domains: settings.smtp.senderDomains }),
         save_to_sent: settings.smtp.saveToSent,
       },
     })),
@@ -224,6 +230,12 @@ export async function manage(store: Store, input: unknown, verify: VerifyImap = 
         return { ok: true, users: store.listUsers().map((user) => describeUser(store, user)) };
       case 'save':
         await save(store, request, verify);
+        return { ok: true };
+      case 'set_senders':
+        store.setSenders(
+          manageableUser(store, request.user).id,
+          request.accounts.map((a) => ({ name: a.name, from: a.from, senders: a.senders, senderDomains: a.sender_domains })),
+        );
         return { ok: true };
       default: {
         const ids = request.users.map((username) => manageableUser(store, username).id);

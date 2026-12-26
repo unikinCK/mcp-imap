@@ -8,7 +8,7 @@ import { resolveLocale, translateError, translator, type Translator } from './i1
 import { randomToken, safeEqual } from './crypto.js';
 import { grantableScopes, normalizeScopes } from './oauth.js';
 import type { SetupCode } from './setup.js';
-import type { MailAccountSettings, Store, User } from './store.js';
+import { type MailAccountSettings, sameMailbox, type Store, type User } from './store.js';
 import {
   accountPage,
   adminPage,
@@ -90,13 +90,15 @@ function settingsFromForm(body: Record<string, unknown>, previous?: MailAccountS
     const newPassword = typeof body.smtp_password === 'string' ? body.smtp_password : '';
     // Keep a previously stored separate SMTP password, otherwise fall back to the IMAP password.
     const prevSmtpPassword = previous?.smtp && previous.smtp.password !== previous.imap.password ? previous.smtp.password : undefined;
+    const server = { host: smtpHost, port: parsePort(body.smtp_port, smtpSecure ? 465 : 587), secure: smtpSecure };
+    const kept = previous && sameMailbox(previous, { imap, smtp: server }) ? previous.smtp : undefined;
     smtp = {
-      host: smtpHost,
-      port: parsePort(body.smtp_port, smtpSecure ? 465 : 587),
-      secure: smtpSecure,
+      ...server,
       user: smtpUser,
       password: newPassword || prevSmtpPassword || imap.password,
       from: str(body.smtp_from) || smtpUser,
+      // Not on the form, but they belong to the mailbox.
+      ...(kept && { senders: kept.senders, senderDomains: kept.senderDomains }),
       tlsRejectUnauthorized: imap.tlsRejectUnauthorized,
       saveToSent: body.smtp_save_to_sent === '1',
     };
