@@ -27,7 +27,14 @@ export function parseSender(value: string): Sender | undefined {
   return { name: entry.name ?? '', address: entry.address };
 }
 
-const normalizeDomain = (domain: string): string => domainToASCII(domain.trim()) || domain.trim().toLowerCase();
+/**
+ * domainToASCII parses its input like the host of a URL: it cuts "example.com/x" down to "example.com"
+ * and decodes "%2E". Anything that is not a plain domain name is therefore compared as it is.
+ */
+function normalizeDomain(domain: string): string {
+  const name = domain.trim();
+  return (/^[\p{L}\p{M}\p{N}._-]+$/u.test(name) && domainToASCII(name)) || name.toLowerCase();
+}
 
 function normalize(address: string): string {
   const at = address.lastIndexOf('@');
@@ -43,6 +50,8 @@ export function listedSenders(account: AccountConfig): Sender[] {
 
 /** Compares the whole part behind the "@": neither a parent nor a child domain is included. */
 function inDomains(account: AccountConfig, address: string): boolean {
+  // The address can come from the message being answered, so it has not passed parseSender.
+  if (!/^[^\s@]+@[^\s@]+$/.test(address)) return false;
   const domain = normalizeDomain(address.slice(address.lastIndexOf('@') + 1));
   return (account.smtp?.senderDomains ?? []).some((allowed) => normalizeDomain(allowed) === domain);
 }

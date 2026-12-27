@@ -53,6 +53,16 @@ describe('choosing the sender', () => {
     assert.throws(() => pick('x@example.com', undefined, undefined), /Possible senders/);
   });
 
+  test('a malformed address does not pass for one below a sender domain', () => {
+    const malformed = ['/evil.example', '?evil.example', '#.evil.example', '\\evil.example', ':25', '%2F', '.'].map((end) => `x@catch.example${end}`);
+    for (const address of [...malformed, 'x@catch%2Eexample', 'a@b@catch.example']) {
+      assert.throws(() => pick(address), /Nothing was sent or saved/, address);
+      // In a reply the address comes from the original message.
+      assert.equal(pick(undefined, { from: people('anna@example.net'), to: people(address), sent: false }), undefined, address);
+      assert.equal(pick(undefined, { from: people(address), to: people('bob@example.net'), sent: true }), undefined, address);
+    }
+  });
+
   test('without a wish a new message comes from the default sender', () => {
     assert.equal(pick(undefined), undefined);
   });
