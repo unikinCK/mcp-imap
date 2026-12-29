@@ -94,6 +94,17 @@ function validUsername(username: string): string {
 
 const now = () => Math.floor(Date.now() / 1000);
 
+// AUTOINCREMENT: the id of a removed connection is never given to another one.
+const GRANT_COLUMNS = `(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL,
+  scopes TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER
+)`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
@@ -133,15 +144,7 @@ CREATE TABLE IF NOT EXISTS auth_codes (
   data TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS grants (
-  id INTEGER PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  client_id TEXT NOT NULL,
-  scopes TEXT NOT NULL,
-  resource TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  last_used_at INTEGER
-);
+CREATE TABLE IF NOT EXISTS grants ${GRANT_COLUMNS};
 CREATE TABLE IF NOT EXISTS tokens (
   token_hash TEXT PRIMARY KEY,
   grant_id INTEGER NOT NULL REFERENCES grants(id) ON DELETE CASCADE,
@@ -183,7 +186,32 @@ export class Store {
     if (!columnsOf('mail_accounts').includes('position')) {
       this.db.exec('ALTER TABLE mail_accounts ADD COLUMN position INTEGER NOT NULL DEFAULT 0');
     }
+    this.keepGrantIdsUnique();
     if (secretKey) this.box = new SecretBox(secretKey);
+  }
+
+  /** Rebuilds the grants table of earlier versions, which reused ids: SQLite cannot add AUTOINCREMENT to a table. */
+  private keepGrantIdsUnique(): void {
+    const reusesIds = () =>
+      !(this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'grants'").get() as { sql: string }).sql.includes('AUTOINCREMENT');
+    if (!reusesIds()) return;
+    // Dropping the old table would otherwise delete all tokens. The pragma has no effect inside a transaction.
+    this.db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      this.tx(() => {
+        // Another process may have been faster.
+        if (!reusesIds()) return;
+        this.db.exec(`
+          CREATE TABLE grants_new ${GRANT_COLUMNS};
+          INSERT INTO grants_new (id, user_id, client_id, scopes, resource, created_at, last_used_at)
+            SELECT id, user_id, client_id, scopes, resource, created_at, last_used_at FROM grants;
+          DROP TABLE grants;
+          ALTER TABLE grants_new RENAME TO grants;
+        `);
+      });
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON');
+    }
   }
 
   close(): void {

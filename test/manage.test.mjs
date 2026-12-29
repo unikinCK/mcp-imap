@@ -394,6 +394,51 @@ describe('manage command', () => {
     updated.close();
   });
 
+  test('connections of an earlier version survive, and no id is given twice', () => {
+    const path = join(dir, 'grants.db');
+    const store = new Store(path);
+    store.db.exec("INSERT INTO users (id, username, password_hash, created_at) VALUES (1, 'old', 'x', 1)");
+    store.db.exec(`
+      DROP TABLE grants;
+      CREATE TABLE grants (
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        client_id TEXT NOT NULL,
+        scopes TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER
+      );
+    `);
+    const connect = (s) => {
+      const id = s.createGrant(1, 'app', ['mail:read', 'mail:send'], 'https://example.com/mcp');
+      return { id, ...s.issueTokens(id, 60, 60) };
+    };
+    connect(store);
+    const last = connect(store);
+    store.touchGrant(last.id);
+    const before = store.listGrants(1);
+    store.close();
+
+    // The second start finds nothing left to do.
+    new Store(path).close();
+    const updated = new Store(path);
+    assert.equal(before.length, 2);
+    assert.deepEqual(updated.listGrants(1), before);
+    assert.equal(updated.findToken(last.access, 'access').grant.id, last.id);
+    assert.equal(updated.findToken(last.refresh, 'refresh').grant.id, last.id);
+    assert.deepEqual(updated.db.prepare('PRAGMA foreign_key_check').all(), []);
+
+    // Removing a connection still ends its tokens, and its id stays unused.
+    updated.deleteGrant(1, last.id);
+    assert.equal(updated.findToken(last.access, 'access'), undefined);
+    assert.equal(updated.db.prepare('SELECT COUNT(*) AS n FROM tokens WHERE grant_id = ?').get(last.id).n, 0);
+    assert.equal(connect(updated).id, last.id + 1);
+    updated.deleteGrantsOfUser(1);
+    assert.equal(connect(updated).id, last.id + 2);
+    updated.close();
+  });
+
   test('users of an earlier version stay active', () => {
     const path = join(dir, 'old.db');
     const old = new DatabaseSync(path);
