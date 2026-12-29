@@ -168,26 +168,43 @@ export class Store {
   constructor(path: string, secretKey?: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+    // The timeout comes first: another process may be starting at the same moment.
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+    this.useWal();
     this.db.exec(SCHEMA);
     // Databases created by earlier versions lack these columns.
-    const columnsOf = (table: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
-    const columns = columnsOf('users');
-    if (!columns.includes('role')) {
-      this.db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user'))");
-    }
-    if (!columns.includes('lang')) {
-      this.db.exec("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT ''");
-    }
-    if (!columns.includes('active')) {
-      this.db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
-    }
+    this.addColumn('users', 'role', "TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user'))");
+    this.addColumn('users', 'lang', "TEXT NOT NULL DEFAULT ''");
+    this.addColumn('users', 'active', 'INTEGER NOT NULL DEFAULT 1');
     // Existing accounts all get 0 and so keep the order in which they were added.
-    if (!columnsOf('mail_accounts').includes('position')) {
-      this.db.exec('ALTER TABLE mail_accounts ADD COLUMN position INTEGER NOT NULL DEFAULT 0');
-    }
+    this.addColumn('mail_accounts', 'position', 'INTEGER NOT NULL DEFAULT 0');
     this.keepGrantIdsUnique();
     if (secretKey) this.box = new SecretBox(secretKey);
+  }
+
+  /** SQLite does not apply the busy timeout when two processes switch a new database to WAL at once. */
+  private useWal(): void {
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      try {
+        this.db.exec('PRAGMA journal_mode = WAL');
+        return;
+      } catch (err) {
+        const SQLITE_BUSY = 5;
+        if ((err as { errcode?: number }).errcode !== SQLITE_BUSY || Date.now() >= deadline) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      }
+    }
+  }
+
+  /** Adds a column unless the table has it. */
+  private addColumn(table: string, column: string, definition: string): void {
+    const missing = () => !(this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
+    if (!missing()) return;
+    this.tx(() => {
+      // Another process may have been faster.
+      if (missing()) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    });
   }
 
   /** Rebuilds the grants table of earlier versions, which reused ids: SQLite cannot add AUTOINCREMENT to a table. */

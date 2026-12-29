@@ -439,6 +439,36 @@ describe('manage command', () => {
     updated.close();
   });
 
+  test('a start waits for another process that is updating or creating the same database', async () => {
+    const storeUrl = new URL('../dist/http/store.js', import.meta.url).href;
+    const script = `const { Store } = await import(${JSON.stringify(storeUrl)}); console.log('ready'); new Store(process.argv[1]).close();`;
+    // Starts a process, lets it run into the lock and then commits.
+    const startDuring = async (path, other) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', script, path]);
+      let errors = '';
+      child.stderr.on('data', (data) => (errors += data));
+      const closed = new Promise((resolve) => child.on('close', resolve));
+      await Promise.race([new Promise((resolve) => child.stdout.once('data', resolve)), closed]);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      other.exec('COMMIT');
+      other.close();
+      assert.equal(await closed, 0, errors);
+    };
+
+    const updating = join(dir, 'updating.db');
+    const store = new Store(updating);
+    store.db.exec('ALTER TABLE mail_accounts DROP COLUMN position');
+    store.close();
+    const updater = new DatabaseSync(updating);
+    updater.exec('BEGIN IMMEDIATE; ALTER TABLE mail_accounts ADD COLUMN position INTEGER NOT NULL DEFAULT 0');
+
+    const creating = join(dir, 'creating.db');
+    const creator = new DatabaseSync(creating);
+    creator.exec('BEGIN IMMEDIATE; CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+
+    await Promise.all([startDuring(updating, updater), startDuring(creating, creator)]);
+  });
+
   test('users of an earlier version stay active', () => {
     const path = join(dir, 'old.db');
     const old = new DatabaseSync(path);
