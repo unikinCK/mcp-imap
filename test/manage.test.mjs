@@ -67,6 +67,22 @@ describe('manage', () => {
     ]);
   });
 
+  test('keeps the accounts in the given order; the first one is the default', async () => {
+    const names = () => store.listMailAccounts(bob().id).map((a) => a.name);
+    await save({ accounts: [account('one'), account('two'), account('three')] });
+    await save({ user: 'bob', password: undefined, accounts: [known('three'), account('four'), known('one')] });
+    assert.deepEqual(names(), ['three', 'four', 'one']);
+    assert.deepEqual((await manage(store, { action: 'list' })).users[0].accounts.map((a) => a.name), names());
+    assert.equal(store.accountConfigs(bob().id)[0].name, 'three');
+
+    // Changing an account keeps its place; one added in the web UI comes last.
+    const [first, second] = store.listMailAccounts(bob().id);
+    store.saveMailAccount(bob().id, second.id, 'renamed', second.settings);
+    store.saveMailAccount(bob().id, undefined, 'added', first.settings);
+    await manage(store, { action: 'set_senders', user: 'bob', accounts: [{ name: 'one', from: 'new@example.com', senders: [], sender_domains: [] }] });
+    assert.deepEqual(names(), ['three', 'renamed', 'one', 'added']);
+  });
+
   test('does not hand a stored password to another mailbox or server', async () => {
     await save();
     const smtp = account('one').smtp;
@@ -361,6 +377,21 @@ describe('manage command', () => {
     } finally {
       proc.kill();
     }
+  });
+
+  test('accounts of an earlier version keep their order', () => {
+    const path = join(dir, 'unordered.db');
+    const store = new Store(path, 'x'.repeat(32));
+    store.db.exec("INSERT INTO users (id, username, password_hash, created_at) VALUES (1, 'old', 'x', 1)");
+    const { imap } = account('one');
+    for (const name of ['two', 'one']) store.saveMailAccount(1, undefined, name, { access: 'read', imap });
+    store.db.exec('ALTER TABLE mail_accounts DROP COLUMN position');
+    store.close();
+
+    const updated = new Store(path, 'x'.repeat(32));
+    updated.saveMailAccount(1, undefined, 'new', { access: 'read', imap });
+    assert.deepEqual(updated.listMailAccounts(1).map((a) => a.name), ['two', 'one', 'new']);
+    updated.close();
   });
 
   test('users of an earlier version stay active', () => {

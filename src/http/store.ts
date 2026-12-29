@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS mail_accounts (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   data TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   UNIQUE (user_id, name)
@@ -167,7 +168,8 @@ export class Store {
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     this.db.exec(SCHEMA);
     // Databases created by earlier versions lack these columns.
-    const columns = (this.db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map((c) => c.name);
+    const columnsOf = (table: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+    const columns = columnsOf('users');
     if (!columns.includes('role')) {
       this.db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user'))");
     }
@@ -176,6 +178,10 @@ export class Store {
     }
     if (!columns.includes('active')) {
       this.db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
+    }
+    // Existing accounts all get 0 and so keep the order in which they were added.
+    if (!columnsOf('mail_accounts').includes('position')) {
+      this.db.exec('ALTER TABLE mail_accounts ADD COLUMN position INTEGER NOT NULL DEFAULT 0');
     }
     if (secretKey) this.box = new SecretBox(secretKey);
   }
@@ -301,6 +307,7 @@ export class Store {
 
   /**
    * Brings a user and the mail accounts to the given state, or creates the user; all or nothing.
+   * The accounts keep the order in which they are given.
    * A new password disconnects all applications and web sessions of the user.
    */
   async saveManagedUser(userId: number | undefined, state: ManagedUserState): Promise<number> {
@@ -335,9 +342,10 @@ export class Store {
       const kept = state.accounts.map((a) => a.name);
       const existing = this.listMailAccounts(id);
       for (const account of existing) if (!kept.includes(account.name)) this.deleteMailAccount(id, account.id);
-      for (const account of state.accounts) {
-        this.saveMailAccount(id, existing.find((e) => e.name === account.name)?.id, account.name, account.settings);
-      }
+      state.accounts.forEach((account, index) => {
+        const accountId = this.saveMailAccount(id, existing.find((e) => e.name === account.name)?.id, account.name, account.settings);
+        this.db.prepare('UPDATE mail_accounts SET position = ? WHERE id = ?').run(index + 1, accountId);
+      });
       return id;
     });
   }
@@ -394,9 +402,10 @@ export class Store {
     return this.box;
   }
 
+  /** In their order; the first one is the default account. */
   listMailAccounts(userId: number): MailAccount[] {
     const rows = this.db
-      .prepare('SELECT id, name, data FROM mail_accounts WHERE user_id = ? ORDER BY id')
+      .prepare('SELECT id, name, data FROM mail_accounts WHERE user_id = ? ORDER BY position, id')
       .all(userId) as { id: number; name: string; data: string }[];
     return rows.map((row) => {
       const stored = JSON.parse(this.secretBox().decrypt(row.data, `mail_account:${userId}`));
@@ -415,8 +424,11 @@ export class Store {
     try {
       if (id === undefined) {
         const result = this.db
-          .prepare('INSERT INTO mail_accounts (user_id, name, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-          .run(userId, name, data, now(), now());
+          .prepare(
+            `INSERT INTO mail_accounts (user_id, name, data, position, created_at, updated_at)
+             VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM mail_accounts WHERE user_id = ?), ?, ?)`,
+          )
+          .run(userId, name, data, userId, now(), now());
         return Number(result.lastInsertRowid);
       }
       const result = this.db
