@@ -96,15 +96,28 @@ export function createHttpApp(config: HttpConfig, store = new Store(config.dbPat
       const canWrite = config.mode === 'read-write' && granted.organize;
       const client = store.getClient(auth.clientId);
       const user = store.getUser(userId);
+      const application = client?.client_name || auth.clientId;
+      const ownsConnections = config.accountSelfService || user?.role === 'admin';
+      // Without this a client cannot tell a server in read-only mode from a connection that was given less.
+      const readOnlyReason =
+        config.mode === 'read-only'
+          ? 'The whole server runs in read-only mode; only whoever runs it can change that.'
+          : `The server itself allows changes, but this application ("${application}") was connected with the permission to ` +
+            `read only (scope ${SCOPES.read}), which overrides the access level of every mail account. To change that, ` +
+            (ownsConnections
+              ? `the user revokes the application under "Connected applications" at ${new URL('/account', config.publicUrl).href}, `
+              : 'the administrator of this server revokes the application, the user ') +
+            'connects it again and ticks the permissions wanted on the consent page.';
       const serverConfig: ServerConfig = {
         mode: canWrite ? 'read-write' : 'read-only',
+        readOnlyReason: canWrite ? undefined : readOnlyReason,
         allowSend: canWrite && config.allowSend && granted.send,
         allowDelete: canWrite && config.allowDelete && granted.delete,
         logFolder: config.logFolder,
         notesFolder: config.notesFolder,
         signaturesFolder: config.signaturesFolder,
         skillFile: config.skillFile,
-        actor: `${client?.client_name || auth.clientId} (mcp-imap user ${user?.username ?? userId}, scopes: ${auth.scopes.join(' ')})`,
+        actor: `${application} (mcp-imap user ${user?.username ?? userId}, scopes: ${auth.scopes.join(' ')})`,
         accounts: store.accountConfigs(userId),
         maxBodyChars: config.maxBodyChars,
         maxAttachmentBytes: config.maxAttachmentBytes,

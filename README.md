@@ -212,9 +212,9 @@ Server     ──(5) loads the user's encrypted mail accounts, talks IMAP/SMTP
 | `mail:send` | `send_email` (implies `mail:organize`) |
 | `mail:write` | Legacy scope from v0.2.0, still accepted: `mail:organize` + `mail:delete` |
 
-The user decides on the consent screen which permissions an application gets – read-only is the default, and every permission can be ticked separately (e.g. organize without delete and without send). The server mode is the upper limit: with `serve --read-only` only `mail:read` can be granted.
+The user decides on the consent screen which permissions an application gets – read-only is the default, and every permission can be ticked separately (e.g. organize without delete and without send). When an application that is still listed under *Connected applications* connects again, the permissions of its newest connection are preselected. The server mode is the upper limit: with `serve --read-only` only `mail:read` can be granted.
 
-In addition, every **mail account** has its own permission level in the web UI (*Read only*, *Organize*, *Organize + send*, *Full access*), chosen when adding it and changeable with *Edit*. An application can never do more than both its granted scopes and the account level allow. Accounts created before v0.3.1 keep full access until you change them; to change what an already connected app may do, revoke it under *Connected applications* and connect it again.
+In addition, every **mail account** has its own permission level in the web UI (*Read only*, *Organize*, *Organize + send*, *Full access*), chosen when adding it and changeable with *Edit*. An application can never do more than both its granted scopes and the account level allow. An application connected with `mail:read` only is told that it is read-only because of its connection, not because of the server mode (in the server instructions, `get_skill` and `modeReason` of `list_accounts`). Accounts created before v0.3.1 keep full access until you change them; to change what an already connected app may do, revoke it under *Connected applications* and connect it again.
 
 ### Quick start (local test)
 
@@ -331,7 +331,7 @@ mcp-imap manage < request.json
 }
 ```
 
-- `list` also returns the `connections` of each user, the connected applications of the account page, newest first: `id`, `application`, `connected_at` and `renewed_at` (Unix seconds, `null` until the first renewal), and no token. An `id` is never given to another connection.
+- `list` also returns the `connections` of each user, the connected applications of the account page, newest first: `id`, `application`, `scopes` (what the application may do, e.g. `["mail:read", "mail:organize"]`), `connected_at` and `renewed_at` (Unix seconds, `null` until the first renewal), and no token. An `id` is never given to another connection.
 - `save` sets the complete state: accounts that are not listed are removed. The order of the accounts is kept; the first one is used when a tool call names no account. Without `user` it creates a new user; a different `username` renames.
 - A password you leave out stays as it is, as long as the mailbox and its servers stay the same. New mail passwords are checked against the IMAP server first; if one is refused, nothing is saved.
 - `smtp` signs in with the IMAP user and password. A separate SMTP login set in the web UI stays as long as the mailbox and its servers stay the same, and so does a certificate check that was turned off for a server.

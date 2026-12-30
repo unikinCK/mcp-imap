@@ -44,6 +44,7 @@ export function createServer(
     {
       instructions: readOnly
         ? 'IMAP mailbox access in READ-ONLY mode. Messages can be listed, searched and read; nothing can be changed. ' +
+          (config.readOnlyReason ? `${config.readOnlyReason} ` : '') +
           'Reading never marks messages as seen.' + ATTACHMENT_HINT + notesHint(config) + SKILL_HINT
         : 'IMAP mailbox access in READ-WRITE mode. Besides reading, messages can be flagged, copied and moved ' +
           '(verified copy), folders created and renamed and drafts saved' +

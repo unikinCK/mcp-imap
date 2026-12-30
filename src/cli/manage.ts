@@ -1,6 +1,7 @@
 import { ImapFlow } from 'imapflow';
 import { z } from 'zod';
 import { ACCESS_LEVELS, ConfigError, type ImapSettings } from '../config.js';
+import { normalizeScopes } from '../http/oauth.js';
 import { type MailAccountSettings, sameMailbox, sameServer, type ServerAddress, Store, type User } from '../http/store.js';
 import { parseSender } from '../senders.js';
 
@@ -216,6 +217,7 @@ function describeUser(store: Store, user: User) {
     connections: store.listGrants(user.id).map((grant) => ({
       id: grant.id,
       application: grant.client_name || grant.client_id,
+      scopes: normalizeScopes(grant.scopes),
       connected_at: grant.created_at,
       renewed_at: grant.last_used_at,
     })),

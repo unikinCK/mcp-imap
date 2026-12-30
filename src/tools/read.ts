@@ -80,6 +80,7 @@ export function registerReadTools(
     handler(async () =>
       json({
         mode: config.mode,
+        modeReason: config.mode === 'read-only' ? config.readOnlyReason : undefined,
         auditLogFolder: config.mode === 'read-write' ? config.logFolder : undefined,
         notesFolder: config.notesFolder,
         accounts: accounts.list().map((a) => ({

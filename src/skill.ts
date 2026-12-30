@@ -43,7 +43,8 @@ export function buildSkill({ config, accounts, downloadLinks }: SkillContext): s
       'optional `account` (default: the first account).',
     '',
     `Server mode: **${config.mode}**.` +
-      (readOnly ? ' Nothing can be changed; reading never marks messages as seen.' : ''),
+      (readOnly ? ' Nothing can be changed; reading never marks messages as seen.' : '') +
+      (readOnly && config.readOnlyReason ? ` ${config.readOnlyReason}` : ''),
     '',
     '## Mailboxes',
     '',

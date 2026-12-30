@@ -249,12 +249,24 @@ describe('http server', () => {
     const readTools = (await readClient.listTools()).tools.map((t) => t.name);
     assert.ok(readTools.includes('list_messages'));
     assert.ok(!readTools.includes('move_messages'));
+    // The application is told that its connection makes it read-only, not the server, and where to change that.
+    const reason = /server itself allows changes, but this application \("Test Client"\) was connected with the permission to read only/;
+    assert.match(readClient.getInstructions(), /READ-ONLY mode/);
+    assert.match(readClient.getInstructions(), reason);
+    assert.ok(readClient.getInstructions().includes(`"Connected applications" at ${base}/account`));
+    const readAccounts = JSON.parse((await readClient.callTool({ name: 'list_accounts', arguments: {} })).content[0].text);
+    assert.equal(readAccounts.mode, 'read-only');
+    assert.match(readAccounts.modeReason, reason);
+    assert.match((await readClient.callTool({ name: 'get_skill', arguments: {} })).structuredContent.skill, reason);
     await readClient.close();
 
     const toolsFor = async (scopes) => {
       const tokens = await authorize(browser, client, scopes);
       const mcp = await mcpClient(tokens.access_token);
       const names = (await mcp.listTools()).tools.map((t) => t.name);
+      assert.doesNotMatch(mcp.getInstructions(), /READ-ONLY|connected with the permission/);
+      const listed = JSON.parse((await mcp.callTool({ name: 'list_accounts', arguments: {} })).content[0].text);
+      assert.deepEqual([listed.mode, listed.modeReason], ['read-write', undefined]);
       await mcp.close();
       return { scope: tokens.scope, names };
     };
@@ -453,6 +465,49 @@ describe('http server', () => {
     const location = new URL(res.headers.get('location'));
     assert.equal(location.searchParams.get('error'), 'access_denied');
     assert.equal(location.searchParams.get('state'), 's1');
+  });
+
+  test('an application that connects again is offered the permissions of its newest connection', async () => {
+    const consent = async (app, requested) => {
+      const query = new URLSearchParams({
+        response_type: 'code',
+        client_id: app.client_id,
+        redirect_uri: redirectUri,
+        code_challenge: pkce().challenge,
+        code_challenge_method: 'S256',
+      });
+      if (requested) query.set('scope', requested);
+      const html = await (await browser.request((await browser.request(`/authorize?${query}`)).headers.get('location'))).text();
+      return {
+        ticked: [...html.matchAll(/type="checkbox" name="scope" value="([^"]+)" checked/g)].map((m) => m[1]),
+        told: /was connected before/.test(html),
+      };
+    };
+    const revokeAll = async () => {
+      const html = await (await browser.request('/account')).text();
+      for (const [, id] of html.matchAll(/\/account\/grants\/(\d+)\/revoke/g)) {
+        await browser.request(`/account/grants/${id}/revoke`, { method: 'POST', form: { csrf: browser.csrf() } });
+      }
+    };
+    const app = await registerClient();
+    const other = await registerClient();
+
+    assert.deepEqual(await consent(app), { ticked: ['mail:read'], told: false });
+    await authorize(browser, app, ['mail:organize', 'mail:send']);
+    assert.deepEqual(await consent(app), { ticked: ['mail:read', 'mail:organize', 'mail:send'], told: true });
+    // What the application asks for is ticked as before.
+    assert.deepEqual((await consent(app, 'mail:delete')).ticked, ['mail:read', 'mail:organize', 'mail:delete', 'mail:send']);
+    // Another application gets nothing from it, and nothing is granted without the form.
+    assert.deepEqual(await consent(other), { ticked: ['mail:read'], told: false });
+    assert.equal((await authorize(browser, app, [])).scope, 'mail:read');
+
+    // The newest connection decides, here the one with reading only.
+    assert.deepEqual(await consent(app), { ticked: ['mail:read'], told: true });
+    await authorize(browser, app, ['mail:organize']);
+    assert.deepEqual((await consent(app)).ticked, ['mail:read', 'mail:organize']);
+
+    await revokeAll();
+    assert.deepEqual(await consent(app), { ticked: ['mail:read'], told: false });
   });
 
   test('web UI language follows MCP_IMAP_LANG and Accept-Language', async () => {

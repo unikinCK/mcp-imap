@@ -193,8 +193,16 @@ describe('manage', () => {
     at(second, 2000);
     store.issueTokens(grant('named'), -60, -60);
     assert.deepEqual(await connections(), [
-      { id: second, application: 'unnamed', connected_at: 2000, renewed_at: null },
-      { id: first, application: 'Assistant', connected_at: 1000, renewed_at: null },
+      { id: second, application: 'unnamed', scopes: ['mail:read'], connected_at: 2000, renewed_at: null },
+      { id: first, application: 'Assistant', scopes: ['mail:read'], connected_at: 1000, renewed_at: null },
+    ]);
+
+    // The scopes are the effective ones: the legacy write scope and what delete or send imply are spelled out.
+    store.db.prepare('UPDATE grants SET scopes = ? WHERE id = ?').run('mail:write', first);
+    store.db.prepare('UPDATE grants SET scopes = ? WHERE id = ?').run('mail:send', second);
+    assert.deepEqual((await connections()).map((c) => c.scopes), [
+      ['mail:read', 'mail:organize', 'mail:send'],
+      ['mail:read', 'mail:organize', 'mail:delete'],
     ]);
 
     // In the same second the higher number comes first.
@@ -214,7 +222,7 @@ describe('manage', () => {
 
     const text = JSON.stringify(await manage(store, { action: 'list' }));
     const hashes = store.db.prepare('SELECT token_hash FROM tokens').all().map((row) => row.token_hash);
-    for (const value of [...hashes, ...tokens.flatMap((t) => [t.access, t.refresh]), 'client-secret', 'mail:read', 'example.com/callback']) {
+    for (const value of [...hashes, ...tokens.flatMap((t) => [t.access, t.refresh]), 'client-secret', 'example.com/callback']) {
       assert.ok(!text.includes(value), value);
     }
 

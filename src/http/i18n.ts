@@ -41,6 +41,7 @@ const en: Record<string, string> = {
   'consent.redirect': 'After approval you will be redirected to <code>{host}</code>.',
   'consent.noAccount': 'You have not added a mail account yet. <a href="/account">Add one</a> first, or approve now and add it later.',
   'consent.permissions': 'Permissions',
+  'consent.previous': 'This application was connected before. The permissions it had last are preselected.',
   'consent.note': 'The permission level of each mail account still applies on top of this (see your account page).',
   'consent.allow': 'Allow',
   'consent.deny': 'Deny',
@@ -237,6 +238,7 @@ const fr: Record<string, string> = {
   'consent.noAccount':
     'Vous n’avez pas encore ajouté de compte mail. <a href="/account">Ajoutez-en un</a> d’abord, ou approuvez maintenant et ajoutez-le plus tard.',
   'consent.permissions': 'Permissions',
+  'consent.previous': 'Cette application a déjà été connectée. Les permissions qu’elle avait en dernier sont présélectionnées.',
   'consent.note': 'Le niveau de permission de chaque compte mail s’applique toujours par-dessus (voir votre page de compte).',
   'consent.allow': 'Autoriser',
   'consent.deny': 'Refuser',
