@@ -635,6 +635,14 @@ export class Store {
     }));
   }
 
+  /** Scopes of the newest connection this user has with this application, if one is left. */
+  lastScopes(userId: number, clientId: string): string[] | undefined {
+    const row = this.db
+      .prepare('SELECT scopes FROM grants WHERE user_id = ? AND client_id = ? ORDER BY created_at DESC, id DESC LIMIT 1')
+      .get(userId, clientId) as Row | undefined;
+    return row ? String(row.scopes).split(' ').filter(Boolean) : undefined;
+  }
+
   deleteGrant(userId: number, grantId: number): void {
     this.db.prepare('DELETE FROM grants WHERE id = ? AND user_id = ?').run(grantId, userId);
   }

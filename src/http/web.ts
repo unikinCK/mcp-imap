@@ -380,6 +380,8 @@ export function webRouter({ store, config, setupCode, onUserChanged }: WebOption
     const user = currentUser(req);
     if (!user) return res.redirect(303, `/login?next=${encodeURIComponent(req.originalUrl)}`);
     const client = store.getClient(request.clientId);
+    // An application that connects again is offered what the user gave it last time, not just what it asks for.
+    const previous = store.lastScopes(user.id, request.clientId);
     render(
       res,
       consentPage({
@@ -391,6 +393,7 @@ export function webRouter({ store, config, setupCode, onUserChanged }: WebOption
         clientName: client?.client_name || request.clientId,
         redirectHost: new URL(request.redirectUri).host || request.redirectUri,
         requested: normalizeScopes(request.scopes),
+        previous: previous && normalizeScopes(previous),
         available: grantableScopes(config),
         accountCount: store.listMailAccounts(user.id).length,
         managed: managed(user),

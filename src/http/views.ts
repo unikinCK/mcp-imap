@@ -203,6 +203,8 @@ export function consentPage(
     clientName: string;
     redirectHost: string;
     requested: string[];
+    /** Permissions of the newest connection of this user with the same application; preselected as well. */
+    previous?: string[];
     available: string[];
     accountCount: number;
     managed: boolean;
@@ -212,7 +214,7 @@ export function consentPage(
   const checks = opts.available
     .map((scope) => {
       const required = scope === SCOPES.read;
-      const checked = required || opts.requested.includes(scope);
+      const checked = required || opts.requested.includes(scope) || Boolean(opts.previous?.includes(scope));
       return `<label class="check"><input type="checkbox" name="scope" value="${esc(scope)}"${checked ? ' checked' : ''}${
         required ? ' disabled' : ''
       }><span><strong>${esc(t(`scope.${scope}`))}</strong><br><span class="muted">${esc(scope)}</span></span></label>`;
@@ -232,6 +234,7 @@ ${
 <input type="hidden" name="csrf" value="${esc(opts.csrf)}"><input type="hidden" name="request" value="${esc(opts.requestId)}">
 <input type="hidden" name="scope" value="${SCOPES.read}">
 <fieldset><legend>${esc(t('consent.permissions'))}</legend>${checks}</fieldset>
+${opts.previous ? `<p class="muted">${esc(t('consent.previous'))}</p>` : ''}
 <p class="muted">${esc(t('consent.note'))}</p>
 <div class="actions"><button type="submit" name="action" value="approve">${esc(t('consent.allow'))}</button>
 <button class="secondary" type="submit" name="action" value="deny">${esc(t('consent.deny'))}</button></div></form></div>`,

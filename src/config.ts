@@ -87,6 +87,8 @@ export interface ExtractConfig {
 
 export interface ServerConfig {
   mode: Mode;
+  /** In read-only mode: what makes it read-only and who can change that, told to the client next to the mode. */
+  readOnlyReason?: string;
   allowSend: boolean;
   /** In read-write mode: allow deleting messages and mailboxes. Without it, moves are still possible (verified copy). */
   allowDelete: boolean;
