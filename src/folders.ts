@@ -34,7 +34,12 @@ export async function resolveFolder(client: ImapFlow, folder: string, create: bo
   const existing = (await client.list()).find((box) => wanted.includes(box.path.toLowerCase()));
   if (existing || !create) return existing?.path;
   const prefix = client.namespace?.prefix ?? '';
-  const path = prefix && !folder.startsWith(prefix) ? `${prefix}${folder}` : folder;
+  // Always use the server's spelling of the prefix. A configured "inbox.Notes" already lies
+  // inside an "INBOX." namespace (folderCandidates compares case-insensitively), but imapflow's
+  // mailboxCreate() checks the prefix case-sensitively and would turn it into
+  // "INBOX.inbox.Notes", which the candidate lookup would then never find again.
+  const inside = folder.toLowerCase().startsWith(prefix.toLowerCase());
+  const path = `${prefix}${inside ? folder.slice(prefix.length) : folder}`;
   await client.mailboxCreate(path);
   return path;
 }
