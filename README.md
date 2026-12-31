@@ -72,6 +72,7 @@ npx -y github:unikinCK/mcp-imap --help
 | `SMTP_HOST` | – | SMTP server; enables `send_email` in read-write mode |
 | `SMTP_PORT` | `465` (`587` if not secure) | SMTP port |
 | `SMTP_SECURE` | `true` | Use implicit TLS |
+| `SMTP_TLS_REJECT_UNAUTHORIZED` | value of `IMAP_TLS_REJECT_UNAUTHORIZED` | Set to `false` to accept a self-signed certificate of the SMTP server, or to `true` to check it although the IMAP check is off |
 | `SMTP_USER` / `SMTP_PASSWORD` | IMAP credentials | SMTP credentials |
 | `SMTP_FROM` | SMTP user | From address, e.g. `Jane Doe <jane@example.com>` |
 | `SMTP_SAVE_TO_SENT` | `true` | Append sent messages to the Sent mailbox (set to `false` for Gmail, which does this itself) |
@@ -282,7 +283,7 @@ then run `/mcp` in Claude Code to authenticate.
 | `MCP_IMAP_REFRESH_TOKEN_TTL` | `2592000` | Refresh token lifetime in seconds (30 days) |
 | `MCP_IMAP_DOWNLOAD_LINKS` | `true` | Signed download links for attachments (`/attachments/<token>`), see [Attachments](#attachments) |
 | `MCP_IMAP_DOWNLOAD_TTL` | `600` | Validity of a download link in seconds |
-| `MCP_IMAP_MODE`, `MCP_IMAP_ALLOW_SEND`, `MCP_IMAP_ALLOW_DELETE`, `MCP_IMAP_LOG_FOLDER`, `MCP_IMAP_MAX_*`, `MCP_IMAP_EXTRACT_*`, `MCP_IMAP_OCR*` | | Same as for stdio |
+| `MCP_IMAP_MODE`, `MCP_IMAP_ALLOW_SEND`, `MCP_IMAP_ALLOW_DELETE`, `MCP_IMAP_LOG_FOLDER`, `MCP_IMAP_NOTES_FOLDER`, `MCP_IMAP_SIGNATURES_FOLDER`, `MCP_IMAP_SKILL_FILE`, `MCP_IMAP_MAX_*`, `MCP_IMAP_EXTRACT_*`, `MCP_IMAP_OCR*`, `MCP_IMAP_RENDER_MAX_PAGES` | | Same as for stdio |
 
 ### User management
 
@@ -356,7 +357,7 @@ mcp-imap manage < request.json
 
 | Tool | Description |
 | --- | --- |
-| `list_accounts` | Configured accounts, server mode, whether each account is writable / can send, and the senders it may use |
+| `list_accounts` | Configured accounts, server mode (in read-only mode on the HTTP server also the reason as `modeReason`), whether each account is writable / can send, and the senders it may use |
 | `list_mailboxes` | All folders with special-use flags, optionally with message and unseen counts |
 | `mailbox_status` | Message/unseen counts, UIDNEXT, UIDVALIDITY |
 | `list_messages` | Newest messages first with pagination (`limit`, `offset`) |

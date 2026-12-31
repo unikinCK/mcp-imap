@@ -126,6 +126,8 @@ Usage:
   mcp-imap user passwd <username>    Change a user's password
   mcp-imap user delete <username>    Delete a user and all stored data
   mcp-imap user list                 List users
+  mcp-imap manage                    Manage users and their mail accounts for another program: reads
+                                     one JSON request from stdin, prints one JSON response (see README)
 
 Options:
   --read-only            Start in read-only mode (default). No write tools are exposed
@@ -143,7 +145,7 @@ Environment (single account, used when no --config is given):
   IMAP_HOST, IMAP_PORT (993), IMAP_SECURE (true), IMAP_USER, IMAP_PASSWORD,
   IMAP_TLS_REJECT_UNAUTHORIZED (true), IMAP_ACCOUNT_NAME (default)
   SMTP_HOST, SMTP_PORT (465), SMTP_SECURE (true), SMTP_USER, SMTP_PASSWORD,
-  SMTP_FROM, SMTP_SAVE_TO_SENT (true)
+  SMTP_FROM, SMTP_SAVE_TO_SENT (true), SMTP_TLS_REJECT_UNAUTHORIZED (as for IMAP)
   MCP_IMAP_MODE, MCP_IMAP_CONFIG, MCP_IMAP_ALLOW_SEND (true), MCP_IMAP_ALLOW_DELETE (true),
   MCP_IMAP_LOG_FOLDER ("MCP Log"; "off" disables the audit log),
   MCP_IMAP_NOTES_FOLDER ("MCP Notes"; "off" disables mailbox notes),
@@ -163,6 +165,7 @@ Environment (HTTP server, "serve"):
   MCP_IMAP_DB (./data/mcp-imap.db), MCP_IMAP_TRUST_PROXY (false),
   MCP_IMAP_ALLOW_REGISTRATION (closed; false = always closed, true = open; administrators can
                                change it in the web UI unless it is false),
+  MCP_IMAP_ACCOUNT_SELF_SERVICE (true; false = only administrators can open /account),
   MCP_IMAP_LANG (auto; web UI language: en, fr or auto = browser language),
   MCP_IMAP_ACCESS_TOKEN_TTL (3600), MCP_IMAP_REFRESH_TOKEN_TTL (2592000),
   MCP_IMAP_DOWNLOAD_LINKS (true), MCP_IMAP_DOWNLOAD_TTL (600 seconds)
